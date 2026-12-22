@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: "**/requirements*.txt"
+      # Ambientes separados: dlt e dbt tem dependencias proprias
+      - name: Instalar
+        run: |
+          python -m venv /tmp/dlt && /tmp/dlt/bin/pip install -q -r ingestao/requirements-dev.txt
+          python -m venv /tmp/dbt && /tmp/dbt/bin/pip install -q -r dbt/requirements.txt dbt-duckdb==1.12.0
+      - name: Testar a ingestao
+        run: /tmp/dlt/bin/python -m pytest -q ingestao/tests
+      - name: Pipeline completo com API falsa e DuckDB
+        run: |
+          /tmp/dlt/bin/python ingestao/tests/api_falsa.py &
+          sleep 2
+          cd ingestao && CAMARA_API=http://127.0.0.1:8099 /tmp/dlt/bin/python camara.py --destino duckdb
+          cd ../dbt && DBT_PROFILES_DIR=. /tmp/dbt/bin/dbt build --target duckdb
+      - name: Validar o projeto para o Snowflake
+        run: cd dbt && DBT_PROFILES_DIR=. /tmp/dbt/bin/dbt parse --target prod
+      - name: Validar o fluxo do Step Functions
+        run: npx -y asl-validator@4.0.0 --json-path orquestracao/pipeline.asl.json
+      - name: Construir as imagens
+        run: |
+          docker build -t mds-dlt:pr ingestao
+          docker build -t mds-dbt:pr dbt

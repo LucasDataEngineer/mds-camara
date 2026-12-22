@@ -1,0 +1,126 @@
+version: 2
+
+# Modelo snowflake (floco de neve):
+#   fct_despesas > dim_deputados > dim_partidos
+#                                > dim_ufs > dim_regioes
+#                > dim_tipos_despesa > dim_categorias_despesa
+#                > dim_datas > dim_meses
+#                > dim_meses (competencia)
+#                > dim_fornecedores
+models:
+  - name: fct_despesas
+    description: Uma linha por nota da cota parlamentar (CEAP).
+    columns:
+      - name: despesa_id
+        data_tests: [unique, not_null]
+      - name: deputado_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_deputados'), field: deputado_id}
+      - name: fornecedor_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_fornecedores'), field: fornecedor_id}
+      - name: tipo_despesa_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_tipos_despesa'), field: tipo_despesa_id}
+      - name: mes_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_meses'), field: mes_id}
+      - name: data_documento_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dim_datas'), field: data_id}
+      - name: valor_liquido
+        data_tests: [not_null]
+
+  - name: dim_deputados
+    description: Um registro por deputado, com o partido atual (nao o da epoca da despesa).
+    columns:
+      - name: deputado_id
+        data_tests: [unique, not_null]
+      - name: partido_atual_id
+        data_tests:
+          - not_null: {config: {severity: warn}}
+          - relationships:
+              arguments: {to: ref('dim_partidos'), field: partido_id}
+      - name: uf
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_ufs'), field: uf}
+  - name: dim_partidos
+    columns:
+      - name: partido_id
+        data_tests: [unique, not_null]
+      - name: sigla
+        data_tests: [unique, not_null]
+  - name: dim_ufs
+    columns:
+      - name: uf
+        data_tests: [unique, not_null]
+      - name: regiao_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_regioes'), field: regiao_id}
+  - name: dim_regioes
+    columns:
+      - name: regiao_id
+        data_tests: [unique, not_null]
+  - name: dim_fornecedores
+    description: Um registro por fornecedor. O CPF de pessoas fisicas nao e exposto.
+    columns:
+      - name: fornecedor_id
+        data_tests: [unique, not_null]
+  - name: dim_tipos_despesa
+    description: Tipo informado pela Camara, ligado a uma categoria definida neste projeto.
+    columns:
+      - name: tipo_despesa_id
+        data_tests: [unique, not_null]
+      - name: categoria_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_categorias_despesa'), field: categoria_id}
+          # Avisa quando a Camara criar um tipo que ainda nao tem categoria
+          - accepted_values:
+              arguments: {values: [1, 2, 3, 4, 5], quote: false}
+              config: {severity: warn}
+  - name: dim_categorias_despesa
+    columns:
+      - name: categoria_id
+        data_tests: [unique, not_null]
+  - name: dim_datas
+    description: Calendario diario. O registro -1 representa data ausente ou fora do calendario.
+    columns:
+      - name: data_id
+        data_tests: [unique, not_null]
+      - name: mes_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_meses'), field: mes_id}
+  - name: dim_meses
+    description: Mes de competencia, com trimestre, semestre e ano.
+    columns:
+      - name: mes_id
+        data_tests: [unique, not_null]
+
+  - name: agg_gastos_mensais
+    description: Gasto por mes, regiao, UF e categoria de despesa.
+  - name: agg_concentracao_fornecedores
+    description: Peso de cada fornecedor no gasto anual do deputado (participacao de 0 a 1).
+    columns:
+      - name: participacao
+        data_tests: [not_null]
+  - name: agg_variacao_mensal
+    description: Gasto mensal por UF e variacao sobre o mes anterior. dados_parciais marca meses ainda abertos.
+    columns:
+      - name: uf
+        data_tests: [not_null]
+      - name: dados_parciais
+        data_tests: [not_null]

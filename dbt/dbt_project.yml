@@ -1,0 +1,24 @@
+name: camara
+version: "1.0.0"
+config-version: 2
+profile: camara
+
+vars:
+  raw_database: RAW
+  raw_schema: CAMARA
+  # Premissa do projeto: notas dos ultimos meses ainda podem chegar
+  meses_para_consolidar: 3
+  calendario_inicio: '2008-01-01'
+  calendario_fim: '2036-01-01'  # exclusivo
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  camara:
+    staging:
+      +materialized: table
+      +schema: staging
+    marts:
+      +materialized: table
+      +schema: marts

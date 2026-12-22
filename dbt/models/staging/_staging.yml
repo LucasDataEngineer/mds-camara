@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: stg_deputados
+    columns:
+      - name: deputado_id
+        data_tests: [unique, not_null]
+      - name: uf
+        data_tests: [not_null]
+  - name: stg_partidos
+    columns:
+      - name: partido_sigla
+        data_tests: [unique, not_null]
+  - name: stg_despesas
+    columns:
+      - name: despesa_id
+        data_tests: [unique, not_null]
+      - name: deputado_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('stg_deputados')
+                field: deputado_id
+      - name: mes
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+                quote: false
+      - name: valor_documento
+        data_tests: [not_null]

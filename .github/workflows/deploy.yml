@@ -1,0 +1,69 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ["ingestao/**", "dbt/**", "orquestracao/**", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: deploy
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  containers:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {nome: mds-dlt, pasta: ingestao}
+          - {nome: mds-dbt, pasta: dbt}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Construir e enviar a imagem
+        env:
+          # O numero da execucao evita conflito com a tag imutavel
+          IMAGEM: ${{ steps.ecr.outputs.registry }}/${{ matrix.nome }}:${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          docker build -t "$IMAGEM" "${{ matrix.pasta }}"
+          docker push "$IMAGEM"
+          echo "IMAGEM=$IMAGEM" >> "$GITHUB_ENV"
+      - name: Registrar nova revisao da task
+        run: |
+          aws ecs describe-task-definition --task-definition "${{ matrix.nome }}" --query taskDefinition \
+            | jq --arg img "$IMAGEM" -f .github/nova_revisao.jq > task.json
+          aws ecs register-task-definition --cli-input-json file://task.json \
+            --query 'taskDefinition.taskDefinitionArn' --output text
+
+  fluxo:
+    needs: containers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Atualizar o Step Functions
+        env:
+          SUBNET_ID: ${{ vars.SUBNET_ID }}
+          TASKS_SG_ID: ${{ vars.TASKS_SG_ID }}
+        run: |
+          : "${SUBNET_ID:?crie a variavel SUBNET_ID no GitHub}" "${TASKS_SG_ID:?crie a variavel TASKS_SG_ID no GitHub}"
+          CONTA=$(aws sts get-caller-identity --query Account --output text)
+          sed -e "s/ID_DA_CONTA/$CONTA/g" -e "s/ID_DA_SUBNET/$SUBNET_ID/g" -e "s/ID_DO_MDS_TASKS_SG/$TASKS_SG_ID/g" \
+            orquestracao/pipeline.asl.json > fluxo.json
+          aws stepfunctions update-state-machine --definition file://fluxo.json \
+            --state-machine-arn "arn:aws:states:$AWS_REGION:$CONTA:stateMachine:mds-pipeline" \
+            --query updateDate --output text

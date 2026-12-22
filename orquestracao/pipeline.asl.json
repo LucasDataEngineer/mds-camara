@@ -1,0 +1,87 @@
+{
+  "Comment": "Carga diaria: API da Camara > dlt > Snowflake > dbt. Falhas avisam por e-mail.",
+  "StartAt": "Carregar com dlt",
+  "TimeoutSeconds": 10800,
+  "States": {
+    "Carregar com dlt": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.sync",
+      "Parameters": {
+        "LaunchType": "FARGATE",
+        "Cluster": "arn:aws:ecs:us-east-1:ID_DA_CONTA:cluster/mds-cluster",
+        "TaskDefinition": "mds-dlt",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets": ["ID_DA_SUBNET"],
+            "SecurityGroups": ["ID_DO_MDS_TASKS_SG"],
+            "AssignPublicIp": "ENABLED"
+          }
+        }
+      },
+      "TimeoutSeconds": 3600,
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 300,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.falha",
+          "Next": "Avisar falha"
+        }
+      ],
+      "ResultPath": null,
+      "Next": "Transformar com dbt"
+    },
+    "Transformar com dbt": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::ecs:runTask.sync",
+      "Parameters": {
+        "LaunchType": "FARGATE",
+        "Cluster": "arn:aws:ecs:us-east-1:ID_DA_CONTA:cluster/mds-cluster",
+        "TaskDefinition": "mds-dbt",
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "Subnets": ["ID_DA_SUBNET"],
+            "SecurityGroups": ["ID_DO_MDS_TASKS_SG"],
+            "AssignPublicIp": "ENABLED"
+          }
+        }
+      },
+      "TimeoutSeconds": 1800,
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.falha",
+          "Next": "Avisar falha"
+        }
+      ],
+      "ResultPath": null,
+      "End": true
+    },
+    "Avisar falha": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:ID_DA_CONTA:mds-alertas",
+        "Subject": "Falha no pipeline da Camara",
+        "Message": {
+          "execucao.$": "$$.Execution.Id",
+          "erro.$": "$.falha.Error",
+          "onde_olhar": "Step Functions, mds-pipeline, e os logs /ecs/mds-dlt ou /ecs/mds-dbt"
+        }
+      },
+      "ResultPath": null,
+      "Next": "Pipeline falhou"
+    },
+    "Pipeline falhou": {
+      "Type": "Fail",
+      "Error": "PipelineFalhou",
+      "Cause": "O dlt ou o dbt falhou. Veja a etapa em vermelho e os logs no CloudWatch."
+    }
+  }
+}

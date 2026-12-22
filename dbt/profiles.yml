@@ -1,0 +1,24 @@
+# Nenhuma credencial fica aqui: tudo vem de variaveis de ambiente.
+camara:
+  target: dev
+  outputs:
+    dev: &snowflake
+      type: snowflake
+      account: "{{ env_var('SNOWFLAKE_ACCOUNT', 'nao_configurado') }}"
+      user: "{{ env_var('SNOWFLAKE_USER', 'nao_configurado') }}"
+      private_key: "{{ env_var('SNOWFLAKE_PRIVATE_KEY', 'nao_configurado') }}"
+      role: "{{ env_var('SNOWFLAKE_ROLE', 'TRANSFORMER') }}"
+      warehouse: "{{ env_var('SNOWFLAKE_WAREHOUSE', 'WH_DBT') }}"
+      database: DEV
+      schema: "{{ env_var('DBT_SCHEMA', 'DEV') }}"
+      threads: 4
+    prod:
+      <<: *snowflake
+      database: PROD
+      schema: ANALYTICS
+    # Usado no CI e em testes locais: roda sem Snowflake e sem custo
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', '../ingestao/raw.duckdb') }}"
+      schema: dev
+      threads: 4

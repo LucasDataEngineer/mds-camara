@@ -1,0 +1,14 @@
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+dbt/.user.yml
+logs/
+*.duckdb
+*.duckdb.wal
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+.dlt/secrets.toml
+*.p8
+*.pem
