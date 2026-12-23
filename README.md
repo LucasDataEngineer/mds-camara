@@ -46,19 +46,27 @@ Esta é uma execução real, vista no console da AWS:
 
 ## A AWS por dentro: o que usei e por quê
 
-A pergunta que guiou as escolhas foi: **a carga dura poucos minutos por dia, então por que pagar por 24 horas?** Por isso, nada aqui fica ligado o tempo todo.
+Duas perguntas guiaram as escolhas:
 
-### Por que containers, e não Glue?
+- **Precisa ficar ligado o dia todo?** Não. A carga dura poucos minutos, então cada container liga, trabalha e desliga.
+- **Precisa de Spark?** Também não. O volume é pequeno, e quem transforma os dados é o Snowflake.
 
-O Glue é a escolha mais conhecida para ETL na AWS, então vale explicar por que ele ficou de fora.
+### Por que containers, e não Glue ou EMR?
+
+Glue e EMR são as escolhas mais conhecidas para processar dados na AWS, então vale explicar por que ficaram de fora.
 
 - **O volume não pede Spark.** O arquivo do ano tem cerca de 70 MB e 184 mil linhas. O Spark brilha quando o dado não cabe em uma máquina e precisa ser dividido entre várias. Aqui, ele gastaria mais tempo se preparando do que trabalhando.
-- **O trabalho pesado já tem dono.** Quem transforma os dados é o Snowflake, com o SQL do dbt. Com o Glue, eu pagaria por dois motores de processamento para fazer o serviço de um.
+- **O trabalho pesado já tem dono.** Quem transforma os dados é o Snowflake, com o SQL do dbt. Com o Spark, eu pagaria por dois motores de processamento para fazer o serviço de um.
 - **A mesma imagem roda em qualquer lugar.** Quando uma carga travou no Fargate, rodei exatamente a mesma imagem no CloudShell para comparar. Isso facilita achar erros e não prende o projeto a um serviço.
+
+**E o EMR?** Além de ser Spark para um volume que não pede, ele traz um cluster para dimensionar e configurar. O EMR Serverless tira o cluster do caminho, mas os dois primeiros motivos continuam valendo.
 
 **E o Glue Python Shell, que não usa Spark?** Ele daria conta do dlt. Preferi containers porque o dlt e o dbt rodam do mesmo jeito, cada um com as suas bibliotecas fechadas na própria imagem, sem uma atrapalhar a outra. Também escolho a versão do Python, e a imagem que testo é a mesma que vai para produção.
 
-**Quando eu usaria o Glue:** com centenas de gigabytes por carga, arquivos em um data lake no S3 ou transformações em PySpark antes de chegar ao Snowflake.
+**Quando eu usaria cada um:**
+
+- **Glue:** com centenas de gigabytes por carga, arquivos em um data lake no S3 ou transformações em PySpark antes de chegar ao Snowflake.
+- **EMR:** com volumes ainda maiores, processamento por muitas horas ou necessidade de ajustar o Spark em detalhe.
 
 ### Execução: ECS Fargate
 
@@ -135,7 +143,11 @@ flowchart LR
 2. **Snowflake DEV depois.** O dbt monta todas as tabelas no banco `DEV`, lendo a `RAW` de verdade. Pega o que só aparece no Snowflake, como diferença de tipo ou de permissão.
 3. **Só então vem o merge**, que publica em produção.
 
-Cada pull request ganha os seus próprios schemas no `DEV`, como `PR_12_MARTS`, apagados quando ele fecha. O usuário desse teste não tem acesso à `PROD`. Se algo passar batido, as versões anteriores continuam no ECS e dá para voltar.
+Cada pull request ganha os seus próprios schemas no `DEV`, como `PR_12_MARTS`, apagados quando ele fecha. Assim, todo teste começa do zero e nenhuma tabela velha fica para trás. O usuário desse teste não tem acesso à `PROD`. Se algo passar batido, as versões anteriores continuam no ECS e dá para voltar.
+
+<img src="docs/imagens/checks-do-pr.png" width="560" alt="Aba Checks de um pull request no GitHub, com os testes validar e snowflake-dev e a limpeza do DEV concluídos">
+
+*Um pull request real: os dois testes antes do merge e a limpeza do DEV depois dele.*
 
 <img src="docs/imagens/deploy-github-actions.png" width="800" alt="Deploy concluído no GitHub Actions: imagens do dlt e do dbt publicadas e fluxo atualizado em 1 minuto e 31 segundos">
 
@@ -156,11 +168,11 @@ Cada pull request ganha os seus próprios schemas no `DEV`, como `PR_12_MARTS`, 
 
 ## dbt: do dado bruto à análise
 
-O dbt transforma os dados com SQL versionado no Git. São 17 modelos, todos gravados como tabela.
+O dbt transforma os dados com SQL versionado no Git. São 17 modelos e um snapshot, todos gravados como tabela.
 
-<img src="docs/imagens/tabelas-snowflake.png" width="800" alt="Consulta no Snowflake com as primeiras das 17 tabelas da STAGING e da MARTS e o número de linhas de cada uma">
+<img src="docs/imagens/tabelas-snowflake.png" width="800" alt="Consulta no Snowflake com parte das tabelas da STAGING e da MARTS e o número de linhas de cada uma">
 
-*As primeiras das 17 tabelas em produção, com o número de linhas.*
+*Parte das tabelas em produção, com o número de linhas.*
 
 **`STAGING`: arrumar a casa.** Aqui ficam as correções: tira repetições, acerta o sinal dos valores, padroniza textos e cria uma chave para cada lançamento, porque a Câmara não fornece uma. O CPF de fornecedores fica na `RAW` e não chega até aqui.
 
@@ -181,6 +193,8 @@ Três tabelas de resumo já trazem as contas prontas: gasto por mês e região, 
 
 **Carga incremental.** A fato substitui só os anos que vieram na carga. A Câmara corrige e remove notas antigas, então acrescentar apenas as novas deixaria erros para trás.
 
+**Histórico de partidos.** A Câmara informa só o partido atual do deputado. Um snapshot do dbt compara cada carga com a anterior: se alguém mudou de partido, ele fecha a linha antiga com a data e abre uma nova. O histórico começa no dia em que o snapshot entrou no ar, porque ele não recupera o passado.
+
 ### Como o dbt vai para produção
 
 O projeto dbt vira uma imagem Docker, como qualquer aplicação. Depois do merge, o GitHub Actions publica a imagem, e a próxima carga executa `dbt build --target prod` no Fargate. O SQL é o mesmo em todo lugar, e muda só o destino: DuckDB, Snowflake `DEV` ou Snowflake `PROD`.
@@ -191,8 +205,8 @@ O projeto dbt vira uma imagem Docker, como qualquer aplicação. Depois do merge
 | --- | --- | --- |
 | Unit test | Erro na lógica do SQL, antes de tocar no dado real | 10 |
 | Contrato | Coluna que sumiu ou mudou de tipo | 13 |
-| Data test | Valor nulo, repetido ou sem ligação entre tabelas | 56 |
-| Regra de negócio | Total que não fecha ou volume que cai de repente | 7 |
+| Data test | Valor nulo, repetido ou sem ligação entre tabelas | 61 |
+| Regra de negócio | Total que não fecha, volume que cai de repente ou histórico com falha | 9 |
 
 O `dbt build` testa cada tabela antes de construir a seguinte, então um erro grave na `STAGING` não chega à `MARTS`. Se o volume de um ano cair mais de 5%, a `MARTS` fica como estava e o alerta é enviado.
 
@@ -261,7 +275,7 @@ Uma hipótese é a distância até Brasília, que encarece as passagens. Ela ain
 
 - **Terraform.** Criei os recursos pelo console para entender cada um. O próximo passo é descrevê-los em código.
 - **Um ambiente de homologação na AWS.** O dbt já é testado no Snowflake antes do merge, mas os containers e o fluxo só rodam em produção.
-- **Histórico de partidos.** Um snapshot do dbt mostraria o partido do deputado na época de cada gasto.
+- **Partido na época do gasto.** O snapshot já guarda as trocas de partido. O próximo passo é ligar esse histórico à fato, para somar cada gasto no partido certo.
 
 ## Rodar no seu computador
 

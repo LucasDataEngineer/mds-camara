@@ -1,0 +1,27 @@
+version: 2
+
+# Historico de partidos. A cada carga o dbt compara a situacao de hoje com a ultima
+# guardada: se o partido ou a UF mudou, fecha a linha antiga e abre uma nova.
+# Este historico nao pode ser refeito a partir da RAW: nao apague a tabela.
+snapshots:
+  - name: snap_deputados
+    description: Uma linha por periodo de cada deputado em um partido. A linha atual tem dbt_valid_to nulo.
+    relation: ref('stg_deputados')
+    config:
+      schema: staging
+      unique_key: deputado_id
+      strategy: check
+      check_cols: [partido_sigla, uf]
+    columns:
+      - name: dbt_scd_id
+        data_tests: [unique, not_null]
+      - name: deputado_id
+        data_tests:
+          - not_null
+          # So pode existir uma situacao atual por deputado
+          - unique:
+              name: um_partido_atual_por_deputado
+              config:
+                where: dbt_valid_to is null
+      - name: dbt_valid_from
+        data_tests: [not_null]

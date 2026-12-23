@@ -90,4 +90,4 @@ jobs:
           export SNOWFLAKE_PRIVATE_KEY
           dbt build --target dev --full-refresh
           # Segunda passada: as tabelas ja existem, como na carga diaria
-          dbt build --target dev --select config.materialized:incremental --exclude-resource-type unit_test
+          dbt build --target dev --select config.materialized:incremental resource_type:snapshot --exclude-resource-type unit_test
