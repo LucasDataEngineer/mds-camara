@@ -61,7 +61,7 @@ Glue e EMR são as escolhas mais conhecidas para processar dados na AWS, então 
 
 **E o EMR?** Além de ser Spark para um volume que não pede, ele traz um cluster para dimensionar e configurar. O EMR Serverless tira o cluster do caminho, mas os dois primeiros motivos continuam valendo.
 
-**E o Glue Python Shell, que não usa Spark?** Ele daria conta do dlt. Preferi containers porque o dlt e o dbt rodam do mesmo jeito, cada um com as suas bibliotecas fechadas na própria imagem, sem uma atrapalhar a outra. Também escolho a versão do Python, e a imagem que testo é a mesma que vai para produção.
+**E o Glue Python Shell, que não usa Spark?** Ele daria conta do dlt. Preferi containers porque o dlt e o dbt rodam do mesmo jeito, cada um com as suas bibliotecas fechadas na própria imagem, sem uma atrapalhar a outra. Também escolho a versão do Python, e os testes usam as mesmas versões do dlt e do dbt que vão para produção.
 
 **Quando eu usaria cada um:**
 
@@ -143,7 +143,7 @@ flowchart LR
 2. **Snowflake DEV depois.** O dbt monta todas as tabelas no banco `DEV`, lendo a `RAW` de verdade. Pega o que só aparece no Snowflake, como diferença de tipo ou de permissão.
 3. **Só então vem o merge**, que publica em produção.
 
-Cada pull request ganha os seus próprios schemas no `DEV`, como `PR_12_MARTS`, apagados quando ele fecha. Assim, todo teste começa do zero e nenhuma tabela velha fica para trás. O usuário desse teste não tem acesso à `PROD`. Se algo passar batido, as versões anteriores continuam no ECS e dá para voltar.
+Cada pull request que mexe no dbt ganha os seus próprios schemas no `DEV`, como `PR_12_MARTS`, apagados quando ele fecha. Assim, todo teste começa do zero e nenhuma tabela velha fica para trás. O usuário desse teste não tem acesso à `PROD`. Se algo passar batido, as últimas 5 imagens continuam no ECR e dá para voltar.
 
 <img src="docs/imagens/checks-do-pr.png" width="560" alt="Aba Checks de um pull request no GitHub, com os testes validar e snowflake-dev e a limpeza do DEV concluídos">
 
@@ -193,7 +193,7 @@ Três tabelas de resumo já trazem as contas prontas: gasto por mês e região, 
 
 **Carga incremental.** A fato substitui só os anos que vieram na carga. A Câmara corrige e remove notas antigas, então acrescentar apenas as novas deixaria erros para trás.
 
-**Histórico de partidos.** A Câmara informa só o partido atual do deputado. Um snapshot do dbt compara cada carga com a anterior: se alguém mudou de partido, ele fecha a linha antiga com a data e abre uma nova. O histórico começa no dia em que o snapshot entrou no ar, porque ele não recupera o passado.
+**Histórico de partidos.** As listas que o pipeline carrega trazem só o partido atual do deputado. Um snapshot do dbt compara cada carga com a anterior: se alguém mudou de partido, ele fecha a linha antiga com a data e abre uma nova. O histórico começa no dia em que o snapshot entrou no ar, porque ele não recupera o passado.
 
 ### Como o dbt vai para produção
 
@@ -210,7 +210,7 @@ O projeto dbt vira uma imagem Docker, como qualquer aplicação. Depois do merge
 
 O `dbt build` testa cada tabela antes de construir a seguinte, então um erro grave na `STAGING` não chega à `MARTS`. Se o volume de um ano cair mais de 5%, a `MARTS` fica como estava e o alerta é enviado.
 
-Este é um dos unit tests. Ele garante que uma nota dividida em duas linhas não seja contada em dobro:
+Este é um dos unit tests, resumido. Ele garante que uma nota dividida em duas linhas não seja contada em dobro:
 
 ```yaml
 - name: documento_dividido_nao_conta_em_dobro
@@ -238,7 +238,7 @@ Os dados são públicos, mas isso não tira a proteção da LGPD: mesmo com dado
 | Nome do fornecedor | Chega à `MARTS` | Saber quem recebeu dinheiro público é o propósito da análise |
 
 - **O CPF não vira hash.** São só 11 dígitos: dá para testar todas as combinações e descobrir o original. Esconder assim seria uma falsa segurança.
-- **Acesso limitado.** Só o dlt, o dbt e o administrador chegam à `RAW`. Quem consome a `MARTS` não precisa de acesso a ela.
+- **Acesso limitado.** Só o dlt, o dbt, o usuário de teste do GitHub e o administrador chegam à `RAW`. Quem consome a `MARTS` não precisa de acesso a ela.
 - **Um teste vigia a regra.** Se alguém mudar o SQL e deixar um CPF passar da `RAW`, o unit test falha e a mudança não vai para produção.
 
 Em uma empresa, eu acrescentaria prazo de retenção para a `RAW` e mascaramento de colunas no Snowflake.
@@ -275,7 +275,7 @@ Uma hipótese é a distância até Brasília, que encarece as passagens. Ela ain
 
 - **Terraform.** Criei os recursos pelo console para entender cada um. O próximo passo é descrevê-los em código.
 - **Um ambiente de homologação na AWS.** O dbt já é testado no Snowflake antes do merge, mas os containers e o fluxo só rodam em produção.
-- **Partido na época do gasto.** O snapshot já guarda as trocas de partido. O próximo passo é ligar esse histórico à fato, para somar cada gasto no partido certo.
+- **Partido na época do gasto.** O snapshot já guarda as trocas de partido. O próximo passo é ligar esse histórico à fato, para somar cada gasto no partido certo, e completar as trocas antigas com o histórico de filiações que a Câmara publica.
 
 ## Rodar no seu computador
 
@@ -293,7 +293,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt dbt-duckdb==1
 | Pasta | Conteúdo |
 | --- | --- |
 | `ingestao/` | Código do dlt e testes |
-| `dbt/` | Modelos, testes e contratos |
+| `dbt/` | Modelos, snapshot, testes e contratos |
 | `orquestracao/` | Definição do fluxo no Step Functions |
 | `.github/workflows/` | Testes e deploy |
 
