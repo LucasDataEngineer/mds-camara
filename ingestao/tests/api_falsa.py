@@ -5,13 +5,14 @@ import io
 import json
 import os
 import threading
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlparse
 
 QTD_DESPESAS = int(os.getenv("QTD_DESPESAS", "150"))
 QTD_DEPUTADOS = int(os.getenv("QTD_DEPUTADOS", "3"))
-estado = {"corrigido": False, "falhas": 1, "listas_cortadas": 0, "sem_coluna": False}
+estado = {"corrigido": False, "falhas": 1, "listas_cortadas": 0, "sem_coluna": False, "travar": 0}
 
 
 def deputado(i, partido="AAA"):
@@ -87,7 +88,17 @@ class Api(BaseHTTPRequestHandler):
             if estado["falhas"]:
                 estado["falhas"] -= 1
                 return self.responder(b"", 503)
-            return self.responder(arquivo_anual(int(parte[4:8])))
+            corpo = arquivo_anual(int(parte[4:8]))
+            if estado["travar"]:  # manda metade e para, sem fechar a conexao
+                estado["travar"] -= 1
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(corpo)))
+                self.end_headers()
+                self.wfile.write(corpo[: len(corpo) // 2])
+                self.wfile.flush()
+                time.sleep(3)
+                return None
+            return self.responder(corpo)
         ids = range(1, QTD_DEPUTADOS + 1)
         if parte == "partidos":
             dados = [{"id": 1, "sigla": "AAA", "nome": "Partido A", "uri": ""},

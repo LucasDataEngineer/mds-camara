@@ -20,7 +20,7 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(camara, "API", endereco)
     monkeypatch.setattr(camara, "ARQUIVOS", f"{endereco}/cotas")
     monkeypatch.setattr(camara, "PAUSA_SEGUNDOS", 0)
-    api_falsa.estado.update(corrigido=False, falhas=1, listas_cortadas=0, sem_coluna=False)
+    api_falsa.estado.update(corrigido=False, falhas=1, listas_cortadas=0, sem_coluna=False, travar=0)
     return dlt.pipeline("teste", pipelines_dir=str(tmp_path / "p"),
                         destination=dlt.destinations.duckdb(str(tmp_path / "t.duckdb")), dataset_name="camara")
 
@@ -70,6 +70,14 @@ def test_mudanca_no_arquivo_interrompe_a_carga(pipeline):
     api_falsa.estado["sem_coluna"] = True
     with pytest.raises(Exception, match="colunas ausentes"):
         pipeline.run(camara.camara([2026]))
+
+
+def test_download_travado_comeca_de_novo(pipeline, monkeypatch, capsys):
+    monkeypatch.setattr(camara, "ESPERA", (1, 1))
+    api_falsa.estado["travar"] = 1
+    pipeline.run(camara.camara([2026]))
+    assert consultar(pipeline, "select count(*) from despesas") == [(NOTAS_POR_ANO,)]
+    assert "(tentativa 1)" in capsys.readouterr().out
 
 
 def test_tipos_e_dados_pessoais(pipeline):
