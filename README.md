@@ -63,3 +63,4 @@ Os agregados `agg_` ja trazem as juncoes prontas para consulta.
 - **CPF:** o de fornecedores pessoa fisica fica so na camada raw, com acesso restrito.
 
 Fonte: [Dados Abertos da Camara dos Deputados](https://dadosabertos.camara.leg.br).
+
