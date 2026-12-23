@@ -34,6 +34,10 @@ flowchart LR
     SF -.->|se algo falhar| SNS[SNS<br/>envia e-mail]
 ```
 
+Esta é uma execução real, vista no console da AWS:
+
+<img src="docs/imagens/fluxo-step-functions.png" width="420" alt="Fluxo no Step Functions com as etapas do dlt e do dbt concluídas, em verde, e o caminho de falha que envia o alerta">
+
 1. O **EventBridge** funciona como um despertador: às 8h, ele inicia o fluxo.
 2. O **Step Functions** é o maestro. Ele chama o dlt, espera terminar e só então chama o dbt.
 3. O **dlt** busca os dados na Câmara e grava na `RAW`, sem corrigir nada.
@@ -127,6 +131,10 @@ flowchart LR
 
 No pull request, o pipeline inteiro roda com uma cópia falsa da Câmara e um banco local (DuckDB), sem gastar Snowflake. Se algo passar batido, as versões anteriores continuam no ECS e dá para voltar.
 
+<img src="docs/imagens/deploy-github-actions.png" width="800" alt="Deploy concluído no GitHub Actions: imagens do dlt e do dbt publicadas e fluxo atualizado em 1 minuto e 31 segundos">
+
+*Um deploy completo, das imagens ao fluxo, em um minuto e meio.*
+
 ## Snowflake: onde os dados ficam
 
 | Banco | Para que serve | Quem escreve |
@@ -143,6 +151,10 @@ No pull request, o pipeline inteiro roda com uma cópia falsa da Câmara e um ba
 ## dbt: do dado bruto à análise
 
 O dbt transforma os dados com SQL versionado no Git. São 17 modelos, todos gravados como tabela.
+
+<img src="docs/imagens/tabelas-snowflake.png" width="800" alt="Consulta no Snowflake com as primeiras das 17 tabelas da STAGING e da MARTS e o número de linhas de cada uma">
+
+*As primeiras das 17 tabelas em produção, com o número de linhas.*
 
 **`STAGING`: arrumar a casa.** Aqui ficam as correções: tira repetições, acerta o sinal dos valores, padroniza textos e cria uma chave para cada lançamento, porque a Câmara não fornece uma. O CPF de fornecedores fica na `RAW` e não chega até aqui.
 
@@ -194,6 +206,23 @@ Este é um dos unit tests. Ele garante que uma nota dividida em duas linhas não
       - {valor_documento: 295.50, valor_liquido: 12.00}
 ```
 
+## Dados pessoais e LGPD
+
+Os dados são públicos, mas isso não tira a proteção da LGPD: mesmo com dado público, é preciso ter uma finalidade e usar só o necessário. O objetivo aqui é analisar gasto público, e cada dado pessoal foi avaliado por essa régua.
+
+| Dado | Decisão | Motivo |
+| --- | --- | --- |
+| CPF do deputado | Não é carregado | O código do deputado já o identifica |
+| Nome do passageiro | Não é carregado | Pode ser de terceiros, e não muda a análise |
+| CPF de fornecedor | Fica só na `RAW` | Serve para separar pessoa física de empresa, e não segue adiante |
+| Nome do fornecedor | Chega à `MARTS` | Saber quem recebeu dinheiro público é o propósito da análise |
+
+- **O CPF não vira hash.** São só 11 dígitos: dá para testar todas as combinações e descobrir o original. Esconder assim seria uma falsa segurança.
+- **Acesso limitado.** Só o dlt, o dbt e o administrador chegam à `RAW`. Quem consome a `MARTS` não precisa de acesso a ela.
+- **Um teste vigia a regra.** Se alguém mudar o SQL e deixar um CPF passar da `RAW`, o unit test falha e a mudança não vai para produção.
+
+Em uma empresa, eu acrescentaria prazo de retenção para a `RAW` e mascaramento de colunas no Snowflake.
+
 ## Problemas que encontrei no caminho
 
 **A API entregava listas cortadas.** Algumas páginas voltavam vazias, sem erro nenhum. Só percebi porque o código comparava o que chegou com o total informado. Passei a usar o arquivo anual oficial para as despesas e deixei a API só para deputados e partidos.
@@ -213,6 +242,10 @@ Em 2026, até 23/12, o Sudeste é a região que mais gastou no total: R$ 78 milh
 | Sul | R$ 35,2 mi | R$ 457 mil |
 | Sudeste | R$ 78,0 mi | R$ 436 mil |
 | Centro-Oeste | R$ 17,0 mi | R$ 416 mil |
+
+<img src="docs/imagens/gasto-por-regiao.png" width="800" alt="Resultado da consulta por região no Snowflake, com gasto em milhões, número de deputados e valor por deputado">
+
+*O resultado no Snowflake, com o gasto em milhões e o valor por deputado em milhares de reais.*
 
 Os totais são o valor pago pela Câmara. As devoluções feitas pelos deputados ficam em uma coluna separada e somaram R$ 213 mil, cerca de 0,1% do total.
 
@@ -244,4 +277,4 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt dbt-duckdb==1
 | `orquestracao/` | Definição do fluxo no Step Functions |
 | `.github/workflows/` | Testes e deploy |
 
-Fonte: [Dados Abertos da Câmara dos Deputados](https://dadosabertos.camara.leg.br). O CPF dos deputados e o nome dos passageiros não são carregados. O CPF de fornecedores fica só na camada bruta.
+Fonte: [Dados Abertos da Câmara dos Deputados](https://dadosabertos.camara.leg.br).
