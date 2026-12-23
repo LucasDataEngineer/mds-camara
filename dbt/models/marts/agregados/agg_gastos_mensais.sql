@@ -7,7 +7,8 @@ select
     c.nome as categoria,
     count(*) as qtd_notas,
     count(distinct f.deputado_id) as qtd_deputados,
-    sum(f.valor_liquido) as valor_liquido
+    sum(f.valor_liquido) as valor_liquido,
+    sum(f.valor_devolvido) as valor_devolvido
 from {{ ref('fct_despesas') }} f
 join {{ ref('dim_meses') }} m on m.mes_id = f.mes_id
 join {{ ref('dim_deputados') }} d on d.deputado_id = f.deputado_id
