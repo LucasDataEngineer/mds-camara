@@ -21,7 +21,7 @@ Use Python 3.12 e dois ambientes virtuais.
 ```bash
 cd ingestao
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python camara.py --destino duckdb --max-deputados 5
+.venv/bin/python camara.py --destino duckdb
 cd ../dbt
 python -m venv .venv && .venv/bin/pip install -r requirements.txt dbt-duckdb==1.12.0
 .venv/bin/dbt build --profiles-dir . --target duckdb

@@ -150,6 +150,8 @@ def baixar(url: str) -> bytes:
             print(f"Baixado {url}: {len(conteudo) / 1e6:.1f} MB em {time.monotonic() - inicio:.0f} s")
             return conteudo
         except (requests.RequestException, TimeoutError) as erro:
+            if getattr(getattr(erro, "response", None), "status_code", None) == 404:
+                raise FileNotFoundError(f"{url} ainda nao existe") from None
             print(f"AVISO {url}: {type(erro).__name__}: {erro} (tentativa {tentativa})")
             if tentativa == TENTATIVAS:
                 raise
@@ -206,9 +208,16 @@ def camara(anos: list[int], max_deputados: int | None = None):
                 escolhidos: set = set()
                 linhas = (x for x in linhas if x["ideCadastro"] in escolhidos
                           or (len(escolhidos) < max_deputados and not escolhidos.add(x["ideCadastro"])))
-            while lote := [{**x, **fixos} for x in islice(linhas, LINHAS_POR_LOTE)]:
-                total += len(lote)
-                yield lote
+            try:
+                while lote := [{**x, **fixos} for x in islice(linhas, LINHAS_POR_LOTE)]:
+                    total += len(lote)
+                    yield lote
+            except FileNotFoundError as erro:
+                # Na virada do ano, a Camara pode demorar a publicar o arquivo novo
+                if ano < date.today().year or len(anos) == 1:
+                    raise
+                print(f"AVISO {erro}: segue sem o ano {ano}")
+                continue
             print(f"Despesas de {ano}: {total} notas")
             if not total and ano < date.today().year:
                 raise RuntimeError(f"Ano-{ano}.csv.zip veio sem nenhuma despesa")
