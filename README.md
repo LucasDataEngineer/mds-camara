@@ -1,8 +1,8 @@
-# Para onde vai a cota dos deputados? Um pipeline de dados na AWS
+# Pipeline de dados na AWS com dbt e Snowflake
 
-Todo deputado federal tem uma cota para pagar passagens, combustível, escritório e outras despesas do mandato. A Câmara publica cada gasto, mas o dado bruto é difícil de usar: vem com valores de sinal trocado, notas divididas em várias linhas e listas incompletas.
+Pipeline diário que busca os gastos dos deputados federais na Câmara, corrige e testa os dados e entrega tabelas prontas para análise no Snowflake. Ele roda sozinho às 8h, sem servidor ligado esperando, e toda mudança passa por testes antes de chegar à produção.
 
-Este projeto busca esses gastos todo dia às 8h, corrige os problemas, testa o resultado e entrega tabelas prontas para análise no Snowflake. Ninguém precisa apertar nenhum botão, e nenhum servidor fica ligado esperando.
+**Por que esse dado?** Todo deputado tem uma cota para passagens, combustível, escritório e outras despesas do mandato, e a Câmara publica cada gasto. É um dado público e real, com problemas parecidos com os de uma empresa: valores de sinal trocado, notas divididas em várias linhas e listas incompletas.
 
 | O projeto em números | |
 | --- | --- |
@@ -109,7 +109,7 @@ Cada peça tem a sua própria permissão, e só para o que precisa.
 - **Nenhuma senha no código.** As chaves do Snowflake ficam criptografadas no **Parameter Store**. Escolhi ele, e não o Secrets Manager, porque atende a este caso sem custo por segredo.
 - **Nenhuma chave da AWS no GitHub.** O deploy usa **OIDC**: o GitHub prova quem é e recebe uma credencial temporária, válida só para este repositório.
 - **Nenhuma porta aberta.** O security group não tem regra de entrada: os containers só fazem conexões de saída.
-- **Sem NAT Gateway.** Ele custaria mais de US$ 30 por mês, muito acima do resto do projeto. Os containers usam um IP público temporário e continuam sem aceitar conexões. Em uma empresa, com dados sensíveis, eu usaria sub-redes privadas.
+- **Sem NAT Gateway, por escolha.** Os containers rodam em sub-rede pública, com IP temporário e nenhuma porta de entrada aberta. Em uma empresa, eu os colocaria em sub-redes privadas, com NAT Gateway para chegar à Câmara e ao Snowflake e VPC endpoints para o tráfego com a AWS. Assim, um erro no security group não exporia nada. Aqui, isso custaria mais de US$ 30 por mês para proteger dados que já são públicos.
 
 ### Observação: CloudWatch e SNS
 
