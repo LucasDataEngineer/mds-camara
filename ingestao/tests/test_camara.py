@@ -13,7 +13,8 @@ import camara
 @pytest.fixture
 def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(camara, "API", api_falsa.iniciar())
-    api_falsa.estado.update(corrigido=False, falhas=1, total_errado=False)
+    monkeypatch.setattr(camara, "PAUSA_SEGUNDOS", 0)
+    api_falsa.estado.update(corrigido=False, falhas=1, total_errado=0, pagina_final_vazia=False, sem_total=False)
     return dlt.pipeline("teste", pipelines_dir=str(tmp_path / "p"),
                         destination=dlt.destinations.duckdb(str(tmp_path / "t.duckdb")), dataset_name="camara")
 
@@ -48,9 +49,29 @@ def test_raw_guarda_tudo_o_que_a_api_devolveu(pipeline):
 
 
 def test_resposta_incompleta_interrompe_a_carga(pipeline):
-    api_falsa.estado["total_errado"] = True
+    api_falsa.estado["total_errado"] = 1000
     with pytest.raises(Exception, match="a API informou"):
         pipeline.run(camara.camara([2026]))
+
+
+def test_diferenca_passageira_e_corrigida_na_nova_tentativa(pipeline):
+    api_falsa.estado["total_errado"] = 1
+    pipeline.run(camara.camara([2026]))
+    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 151,)]
+
+
+def test_pagina_final_vazia_com_total_zero(pipeline, monkeypatch):
+    """Caso real: 300 despesas exatas, e a API informou total 0."""
+    monkeypatch.setattr(api_falsa, "QTD_DESPESAS", 299)
+    api_falsa.estado["pagina_final_vazia"] = True
+    pipeline.run(camara.camara([2026]))
+    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 300,)]
+
+
+def test_total_zero_em_todas_as_paginas_nao_interrompe(pipeline):
+    api_falsa.estado["sem_total"] = True
+    pipeline.run(camara.camara([2026]))
+    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 151,)]
 
 
 def test_valores_monetarios_sao_decimais(pipeline):

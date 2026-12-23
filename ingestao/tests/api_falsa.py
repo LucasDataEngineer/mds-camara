@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 QTD_DESPESAS = int(os.getenv("QTD_DESPESAS", "150"))
 QTD_DEPUTADOS = int(os.getenv("QTD_DEPUTADOS", "3"))
-estado = {"corrigido": False, "falhas": 1, "total_errado": False}
+estado = {"corrigido": False, "falhas": 1, "total_errado": 0, "pagina_final_vazia": False, "sem_total": False}
 
 
 def deputado(i, partido="AAA"):
@@ -57,12 +57,18 @@ class Api(BaseHTTPRequestHandler):
             dados = [deputado(1, "BBB")] + [deputado(i) for i in ids if i > 1]
         pagina, itens = int(q.get("pagina", 1)), int(q["itens"])
         links = []
-        if pagina * itens < len(dados):
+        if pagina * itens < len(dados) or (estado["pagina_final_vazia"] and pagina * itens == len(dados)):
             host = f"http://{self.headers['Host']}{url.path}"
             links.append({"rel": "next", "href": f"{host}?{urlencode({**q, 'pagina': pagina + 1})}"})
         corpo = json.dumps({"dados": dados[(pagina - 1) * itens: pagina * itens], "links": links}).encode()
+        total = len(dados)
+        if estado["total_errado"] and partes[-1] == "despesas":
+            estado["total_errado"] -= 1
+            total += 1
+        if estado["sem_total"] or (pagina - 1) * itens >= len(dados):
+            total = 0  # como a API real em algumas respostas
         self.send_response(200)
-        self.send_header("X-Total-Count", str(len(dados) + estado["total_errado"]))
+        self.send_header("X-Total-Count", str(total))
         self.send_header("Content-Length", str(len(corpo)))
         self.end_headers()
         self.wfile.write(corpo)
