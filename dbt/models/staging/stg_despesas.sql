@@ -37,6 +37,9 @@ tratado as (
             else abs(vlr_liquido)
         end as valor_liquido,
         vlr_liquido as valor_liquido_origem,
+        -- A devolucao vem em uma linha propria, com liquido zero. Fica separada do gasto:
+        -- custo final = soma de valor_liquido - soma de valor_devolvido
+        coalesce(vlr_restituicao, 0) as valor_devolvido,
         url_documento,
         extraido_em,
         _dlt_id
@@ -73,6 +76,7 @@ select
     valor_glosa,
     valor_liquido,
     valor_liquido_origem,
+    valor_devolvido,
     url_documento,
     extraido_em
 from com_chave

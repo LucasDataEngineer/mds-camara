@@ -33,6 +33,19 @@ unit_tests:
         - {valor_documento: 295.50, valor_liquido: 283.50}
         - {valor_documento: 295.50, valor_liquido: 12.00}
 
+  - name: devolucao_fica_separada_do_gasto
+    description: Caso real. A devolucao e outra linha do mesmo documento, com liquido zero.
+    model: stg_despesas
+    given:
+      - input: source('camara', 'despesas')
+        rows:
+          - {_dlt_id: a, num_ano: 2026, num_mes: 4, ide_documento: '1', vlr_documento: 13500.00, vlr_liquido: -13500.00, vlr_restituicao: null}
+          - {_dlt_id: b, num_ano: 2026, num_mes: 4, ide_documento: '1', vlr_documento: 13500.00, vlr_liquido: 0.00, vlr_restituicao: 4050.00}
+    expect:
+      rows:
+        - {valor_liquido: 13500.00, valor_devolvido: 0.00}
+        - {valor_liquido: 0.00, valor_devolvido: 4050.00}
+
   - name: gasto_de_lideranca_usa_o_registro_menos_um
     model: stg_despesas
     given:

@@ -46,7 +46,7 @@ def despesa(id_deputado, i, ano):
         "txtNumero": "S/N", "indTipoDocumento": 0, "datEmissao": f"{ano}-01-15T00:00:00" if i % 7 else "",
         "vlrDocumento": valor, "vlrGlosa": glosa or "", "vlrLiquido": liquido,
         "numMes": 1 + i % 12, "numAno": ano, "numParcela": 0, "txtPassageiro": "FULANO" if passagem else "",
-        "numLote": 1, "ideDocumento": f"C1ABEDD3-242C-4AF5-A1CC-{i:012d}" if passagem else 1000 + i // 2})
+        "numLote": 1, "vlrRestituicao": 40.5 if i == 25 else "", "ideDocumento": f"C1ABEDD3-242C-4AF5-A1CC-{i:012d}" if passagem else 1000 + i // 2})
     return linha
 
 

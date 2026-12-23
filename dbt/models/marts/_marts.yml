@@ -74,6 +74,9 @@ models:
       - name: extraido_em
         data_type: "{{ 'timestamp_ltz' if target.type == 'snowflake' else 'timestamptz' }}"
         constraints: [{type: not_null}]
+      - name: valor_devolvido
+        description: Devolvido pelo deputado a Camara. Nao esta descontado de valor_liquido.
+        data_type: decimal(14, 2)
 
   - name: dim_deputados
     description: Um registro por deputado, com o partido atual (nao o da epoca da despesa). O -1 reune as liderancas partidarias.
@@ -256,6 +259,8 @@ models:
       - name: valor_liquido
         data_type: decimal(38, 2)
         constraints: [{type: not_null}]
+      - name: valor_devolvido
+        data_type: decimal(38, 2)
 
   - name: agg_concentracao_fornecedores
     description: Peso de cada fornecedor no gasto anual do deputado (participacao de 0 a 1).

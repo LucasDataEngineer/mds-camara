@@ -7,6 +7,7 @@
 
 -- Grao: um lancamento da cota parlamentar. Um documento pode ter mais de um.
 -- Para somar gastos, use valor_liquido: valor_documento se repete em cada lancamento.
+-- valor_devolvido e o que o deputado devolveu a Camara, e nao esta descontado do liquido.
 -- Substitui o ano inteiro a cada carga, igual a ingestao.
 -- Assim, notas corrigidas ou removidas na origem tambem somem daqui.
 -- So atualiza se o volume da carga for coerente (teste volume_da_carga_nao_cai)
@@ -24,7 +25,8 @@ select
     d.valor_glosa,
     d.valor_liquido,
     d.url_documento,
-    d.extraido_em
+    d.extraido_em,
+    d.valor_devolvido
 from {{ ref('stg_despesas') }} d
 left join {{ ref('dim_datas') }} c on c.data = d.data_documento
 {% if is_incremental() %}
