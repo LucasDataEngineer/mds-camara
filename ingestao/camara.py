@@ -31,6 +31,9 @@ ITENS_POR_PAGINA = 100  # maximo aceito pela API
 TENTATIVAS = 3  # quando a API devolve uma lista incompleta
 PAUSA_SEGUNDOS = 10
 LINHAS_POR_LOTE = 5000
+# Segundos para conectar e para esperar dados. Curtos: uma conexao parada e refeita logo.
+ESPERA = (10, 30)
+LIMITE_DOWNLOAD = 180  # segundos para o arquivo inteiro
 
 TEXTO = {"data_type": "text"}
 INTEIRO = {"data_type": "bigint"}
@@ -94,7 +97,7 @@ def ler_paginas(caminho: str, parametros: dict) -> tuple[list[dict], int]:
     url, linhas, total = f"{API}/{caminho}", [], 0
     while url:
         # O requests do dlt ja repete em erro 429, 5xx e timeout
-        resposta = requests.get(url, params=parametros, headers={"Accept": "application/json"}, timeout=60)
+        resposta = requests.get(url, params=parametros, headers={"Accept": "application/json"}, timeout=ESPERA)
         resposta.raise_for_status()
         corpo = resposta.json()
         linhas.extend(corpo["dados"])
@@ -110,6 +113,7 @@ def buscar_tudo(caminho: str, **parametros) -> list[dict]:
     for tentativa in range(1, TENTATIVAS + 1):
         linhas, total = ler_paginas(caminho, {**parametros, "itens": ITENS_POR_PAGINA})
         if linhas and total == len(linhas):
+            print(f"API {caminho} {parametros or ''}: {len(linhas)} itens")
             return linhas
         print(f"AVISO {caminho}: a API informou {total} itens, mas vieram {len(linhas)} (tentativa {tentativa})")
         if tentativa < TENTATIVAS:
@@ -130,12 +134,32 @@ def converter(texto: str | None, tipo: dict, coluna: str = ""):
         raise ValueError(f"coluna {coluna}: '{texto}' nao e um numero") from None
 
 
+def baixar(url: str) -> bytes:
+    """Baixa um arquivo. Se a conexao parar ou ficar lenta demais, comeca de novo."""
+    for tentativa in range(1, TENTATIVAS + 1):
+        inicio = time.monotonic()
+        try:
+            partes = []
+            with requests.get(url, timeout=ESPERA, stream=True) as resposta:
+                resposta.raise_for_status()
+                for parte in resposta.iter_content(256 * 1024):
+                    partes.append(parte)
+                    if time.monotonic() - inicio > LIMITE_DOWNLOAD:
+                        raise TimeoutError(f"passou de {LIMITE_DOWNLOAD} segundos")
+            conteudo = b"".join(partes)
+            print(f"Baixado {url}: {len(conteudo) / 1e6:.1f} MB em {time.monotonic() - inicio:.0f} s")
+            return conteudo
+        except (requests.RequestException, TimeoutError) as erro:
+            print(f"AVISO {url}: {type(erro).__name__}: {erro} (tentativa {tentativa})")
+            if tentativa == TENTATIVAS:
+                raise
+            time.sleep(PAUSA_SEGUNDOS)
+
+
 def ler_despesas(ano: int) -> Iterator[dict]:
     """Baixa o arquivo anual e devolve uma linha por nota. O zip confere a integridade."""
     nome = f"Ano-{ano}.csv.zip"
-    resposta = requests.get(f"{ARQUIVOS}/{nome}", timeout=300)
-    resposta.raise_for_status()
-    with zipfile.ZipFile(io.BytesIO(resposta.content)) as pacote:
+    with zipfile.ZipFile(io.BytesIO(baixar(f"{ARQUIVOS}/{nome}"))) as pacote:
         interno = next(n for n in pacote.namelist() if n.lower().endswith(".csv"))
         with pacote.open(interno) as binario:
             leitor = csv.DictReader(io.TextIOWrapper(binario, "utf-8-sig", newline=""), delimiter=";")
