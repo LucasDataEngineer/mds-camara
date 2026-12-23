@@ -16,6 +16,7 @@ select
         when tipo_despesa like '%T_XI%' then 1
         when tipo_despesa like 'HOSPEDAGEM%' then 2
         when tipo_despesa like '%ALIMENTA%' then 2
+        when tipo_despesa like '%MORADIA%' then 2
         when tipo_despesa like 'DIVULGA%' then 3
         when tipo_despesa like 'MANUTEN%ESCRIT%' then 4
         when tipo_despesa like 'TELEFONIA%' then 4

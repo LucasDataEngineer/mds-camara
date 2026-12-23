@@ -28,7 +28,7 @@ jobs:
         run: |
           /tmp/dlt/bin/python ingestao/tests/api_falsa.py &
           sleep 2
-          cd ingestao && CAMARA_API=http://127.0.0.1:8099 /tmp/dlt/bin/python camara.py --destino duckdb
+          cd ingestao && CAMARA_API=http://127.0.0.1:8099 CAMARA_ARQUIVOS=http://127.0.0.1:8099/cotas /tmp/dlt/bin/python camara.py --destino duckdb
           cd ../dbt && DBT_PROFILES_DIR=. /tmp/dbt/bin/dbt build --target duckdb
       - name: Validar o projeto para o Snowflake
         run: cd dbt && DBT_PROFILES_DIR=. /tmp/dbt/bin/dbt parse --target prod

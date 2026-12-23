@@ -1,52 +1,70 @@
 """Carrega dados abertos da Camara dos Deputados com dlt.
 
+Partidos e deputados vem da API. As despesas vem do arquivo anual oficial, porque
+o endpoint /deputados/{id}/despesas devolve paginas vazias de forma intermitente.
+
 Uso:
-    python camara.py --verificar                             # so testa o acesso a API
+    python camara.py --verificar                             # so testa o acesso as fontes
     python camara.py --destino duckdb --max-deputados 5      # teste local, sem Snowflake
     python camara.py                                         # carga diaria no Snowflake
     python camara.py --anos 2023,2024,2025,2026              # carga historica
 """
 
 import argparse
+import csv
+import io
 import os
 import time
+import zipfile
+from collections.abc import Iterator
 from datetime import date, datetime, timezone
-from functools import cache
+from decimal import Decimal, InvalidOperation
+from itertools import islice
 from pathlib import Path
 
 import dlt
 from dlt.sources.helpers import requests
 
 API = os.getenv("CAMARA_API", "https://dadosabertos.camara.leg.br/api/v2")
+ARQUIVOS = os.getenv("CAMARA_ARQUIVOS", "https://www.camara.leg.br/cotas")
 ITENS_POR_PAGINA = 100  # maximo aceito pela API
-TENTATIVAS = 3  # quando a quantidade de itens nao bate com o total
+TENTATIVAS = 3  # quando a API devolve uma lista incompleta
 PAUSA_SEGUNDOS = 10
+LINHAS_POR_LOTE = 5000
 
 TEXTO = {"data_type": "text"}
 INTEIRO = {"data_type": "bigint"}
 VALOR = {"data_type": "decimal", "precision": 14, "scale": 2}
 
-# Nomes como vem da API; o dlt converte para snake_case no destino.
-# Tipos declarados: sem isso, 750 e 750.50 virariam colunas diferentes.
+# Nomes como vem do arquivo; o dlt converte para snake_case no destino.
+# Ficam de fora o CPF do deputado e o nome do passageiro: dados pessoais sem uso aqui.
 COLUNAS_DESPESAS = {
-    "id_deputado": INTEIRO,
-    "ano": INTEIRO,
-    "mes": INTEIRO,
-    "tipoDespesa": TEXTO,
-    "codDocumento": TEXTO,
-    "tipoDocumento": TEXTO,
-    "codTipoDocumento": INTEIRO,
-    "dataDocumento": TEXTO,
-    "numDocumento": TEXTO,
-    "valorDocumento": VALOR,
-    "valorGlosa": VALOR,
-    "valorLiquido": VALOR,
-    "urlDocumento": TEXTO,
-    "nomeFornecedor": TEXTO,
-    "cnpjCpfFornecedor": TEXTO,
+    "txNomeParlamentar": TEXTO,
+    "ideCadastro": INTEIRO,  # o mesmo id da API; vazio quando o gasto e de uma lideranca
+    "sgUF": TEXTO,
+    "sgPartido": TEXTO,
+    "codLegislatura": INTEIRO,
+    "numSubCota": INTEIRO,
+    "txtDescricao": TEXTO,
+    "txtDescricaoEspecificacao": TEXTO,
+    "txtFornecedor": TEXTO,
+    "txtCNPJCPF": TEXTO,
+    "txtNumero": TEXTO,
+    "indTipoDocumento": INTEIRO,
+    "datEmissao": TEXTO,
+    "vlrDocumento": VALOR,
+    "vlrGlosa": VALOR,
+    "vlrLiquido": VALOR,
+    "numMes": INTEIRO,
+    "numAno": INTEIRO,
+    "numParcela": INTEIRO,
+    "txtTrecho": TEXTO,
+    "numLote": INTEIRO,
     "numRessarcimento": TEXTO,
-    "codLote": INTEIRO,
-    "parcela": INTEIRO,
+    "datPagamentoRestituicao": TEXTO,
+    "vlrRestituicao": VALOR,
+    "ideDocumento": TEXTO,  # numero nos reembolsos, UUID nas passagens
+    "urlDocumento": TEXTO,
 }
 
 
@@ -80,7 +98,7 @@ def ler_paginas(caminho: str, parametros: dict) -> tuple[list[dict], int]:
         resposta.raise_for_status()
         corpo = resposta.json()
         linhas.extend(corpo["dados"])
-        # Nem toda pagina informa o total certo: ha respostas com 0 mesmo havendo itens
+        # Uma pagina vazia informa total 0, entao vale o maior
         total = max(total, int(resposta.headers.get("X-Total-Count") or 0))
         url = next((x["href"] for x in corpo.get("links", []) if x["rel"] == "next"), None)
         parametros = None  # o link "next" ja traz os parametros
@@ -88,13 +106,10 @@ def ler_paginas(caminho: str, parametros: dict) -> tuple[list[dict], int]:
 
 
 def buscar_tudo(caminho: str, **parametros) -> list[dict]:
-    """Busca a lista completa e confere com o total informado. Se nao bater, tenta de novo."""
+    """Busca uma lista completa. Se vier vazia ou cortada, tenta de novo."""
     for tentativa in range(1, TENTATIVAS + 1):
         linhas, total = ler_paginas(caminho, {**parametros, "itens": ITENS_POR_PAGINA})
-        if total == len(linhas):
-            return linhas
-        if total == 0:
-            print(f"AVISO {caminho}: a API nao informou o total; vieram {len(linhas)} itens")
+        if linhas and total == len(linhas):
             return linhas
         print(f"AVISO {caminho}: a API informou {total} itens, mas vieram {len(linhas)} (tentativa {tentativa})")
         if tentativa < TENTATIVAS:
@@ -102,12 +117,41 @@ def buscar_tudo(caminho: str, **parametros) -> list[dict]:
     raise RuntimeError(f"{caminho}: a API informou {total} itens, mas vieram {len(linhas)}")
 
 
+def converter(texto: str | None, tipo: dict, coluna: str = ""):
+    """Vazio vira nulo. Aceita decimal com ponto (1234.56) ou no formato brasileiro (1.234,56)."""
+    texto = (texto or "").strip()
+    if not texto or tipo is TEXTO:
+        return texto or None
+    if "," in texto:
+        texto = texto.replace(".", "").replace(",", ".")
+    try:
+        return Decimal(texto) if tipo is VALOR else int(texto.removesuffix(".0"))
+    except (InvalidOperation, ValueError):
+        raise ValueError(f"coluna {coluna}: '{texto}' nao e um numero") from None
+
+
+def ler_despesas(ano: int) -> Iterator[dict]:
+    """Baixa o arquivo anual e devolve uma linha por nota. O zip confere a integridade."""
+    nome = f"Ano-{ano}.csv.zip"
+    resposta = requests.get(f"{ARQUIVOS}/{nome}", timeout=300)
+    resposta.raise_for_status()
+    with zipfile.ZipFile(io.BytesIO(resposta.content)) as pacote:
+        interno = next(n for n in pacote.namelist() if n.lower().endswith(".csv"))
+        with pacote.open(interno) as binario:
+            leitor = csv.DictReader(io.TextIOWrapper(binario, "utf-8-sig", newline=""), delimiter=";")
+            faltando = set(COLUNAS_DESPESAS) - set(leitor.fieldnames or [])
+            if faltando:
+                raise RuntimeError(f"{nome}: colunas ausentes {sorted(faltando)}; vieram {leitor.fieldnames}")
+            for linha in leitor:
+                yield {coluna: converter(linha[coluna], tipo, coluna) for coluna, tipo in COLUNAS_DESPESAS.items()}
+
+
 @dlt.source(name="camara", max_table_nesting=0)
 def camara(anos: list[int], max_deputados: int | None = None):
     extraido_em = datetime.now(timezone.utc)
     legislaturas = legislaturas_dos_anos(anos, date.today())
 
-    # Camada RAW: grava o que a API devolveu, inclusive repeticoes. Quem escolhe
+    # Camada RAW: grava o que a fonte devolveu, inclusive repeticoes. Quem escolhe
     # o registro certo e a camada STAGING, no dbt. As colunas extras so registram
     # de onde e quando cada linha veio.
     @dlt.resource(write_disposition="merge", merge_key="legislatura_consulta")
@@ -116,44 +160,36 @@ def camara(anos: list[int], max_deputados: int | None = None):
             fixos = {"legislatura_consulta": legislatura, "extraido_em": extraido_em}
             yield [{**p, **fixos} for p in buscar_tudo("partidos", idLegislatura=legislatura)]
 
-    @cache
-    def listas_de_deputados():
-        listas = [("legislatura", n, buscar_tudo("deputados", idLegislatura=n)) for n in legislaturas]
-        return [*listas, ("em_exercicio", legislaturas[-1], buscar_tudo("deputados"))]
-
     @dlt.resource(
         write_disposition="merge",
         merge_key=["lista", "legislatura_consulta"],
         columns=copiar({"email": TEXTO, "urlFoto": TEXTO}),
     )
     def deputados():
-        for lista, legislatura, linhas in listas_de_deputados():
+        listas = [("legislatura", n, {"idLegislatura": n}) for n in legislaturas]
+        for lista, legislatura, filtro in [*listas, ("em_exercicio", legislaturas[-1], {})]:
             fixos = {"lista": lista, "legislatura_consulta": legislatura, "extraido_em": extraido_em}
-            yield [{**d, **fixos, "posicao": i} for i, d in enumerate(linhas)]
+            yield [{**d, **fixos, "posicao": i} for i, d in enumerate(buscar_tudo("deputados", **filtro))]
 
-    @dlt.resource(selected=False)
-    def ids_deputados():
-        """So alimenta as despesas: cada deputado uma vez. Nao vira tabela."""
-        ids = sorted({d["id"] for _, _, linhas in listas_de_deputados() for d in linhas})
-        yield from ids[:max_deputados]
-
-    # A API nao fornece chave unica de despesa. Por isso cada carga substitui
-    # o conjunto completo de um deputado em um ano, o que tambem captura correcoes.
-    @dlt.transformer(
-        data_from=ids_deputados,
-        write_disposition="merge",
-        merge_key=["id_deputado", "ano"],
-        columns=copiar(COLUNAS_DESPESAS),
-        parallelized=True,
-    )
-    def despesas(id_deputado):
+    # O arquivo e refeito todo dia pela Camara e nao tem chave unica. Por isso cada
+    # carga substitui o ano inteiro, o que tambem captura correcoes e exclusoes.
+    @dlt.resource(write_disposition="merge", merge_key="ano_arquivo", columns=copiar(COLUNAS_DESPESAS))
+    def despesas():
         for ano in anos:
-            linhas = buscar_tudo(f"deputados/{id_deputado}/despesas", ano=ano)
-            if linhas:
-                fixos = {"id_deputado": id_deputado, "extraido_em": extraido_em}
-                yield [{**x, **fixos} for x in linhas]
+            fixos = {"ano_arquivo": ano, "extraido_em": extraido_em}
+            linhas, total = ler_despesas(ano), 0
+            if max_deputados:
+                escolhidos: set = set()
+                linhas = (x for x in linhas if x["ideCadastro"] in escolhidos
+                          or (len(escolhidos) < max_deputados and not escolhidos.add(x["ideCadastro"])))
+            while lote := [{**x, **fixos} for x in islice(linhas, LINHAS_POR_LOTE)]:
+                total += len(lote)
+                yield lote
+            print(f"Despesas de {ano}: {total} notas")
+            if not total and ano < date.today().year:
+                raise RuntimeError(f"Ano-{ano}.csv.zip veio sem nenhuma despesa")
 
-    return partidos, deputados, ids_deputados, despesas
+    return partidos, deputados, despesas
 
 
 def main() -> None:
@@ -161,11 +197,13 @@ def main() -> None:
     parser.add_argument("--anos", help="Anos separados por virgula. Padrao: carga diaria.")
     parser.add_argument("--destino", default="snowflake", choices=["snowflake", "duckdb"])
     parser.add_argument("--max-deputados", type=int, help="Limita a carga, para testes")
-    parser.add_argument("--verificar", action="store_true", help="So testa o acesso a API")
+    parser.add_argument("--verificar", action="store_true", help="So testa o acesso as fontes")
     args = parser.parse_args()
 
     if args.verificar:
         print(f"dlt {dlt.__version__}: a API respondeu com {len(buscar_tudo('partidos'))} partidos")
+        ano = date.today().year
+        print(f"Arquivo de {ano}: {sum(1 for _ in ler_despesas(ano))} despesas")
         return
 
     anos = [int(a) for a in args.anos.split(",")] if args.anos else anos_padrao(date.today())

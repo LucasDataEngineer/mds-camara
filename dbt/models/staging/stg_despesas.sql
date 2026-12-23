@@ -1,21 +1,23 @@
 with origem as (
     select
         *,
-        upper(trim(nome_fornecedor)) as fornecedor_nome,
-        replace(replace(replace(coalesce(cnpj_cpf_fornecedor, ''), '.', ''), '-', ''), '/', '') as documento
+        upper(trim(txt_fornecedor)) as fornecedor_nome,
+        replace(replace(replace(replace(coalesce(txt_cnpjcpf, ''), '.', ''), '-', ''), '/', ''), ' ', '') as documento
     from {{ source('camara', 'despesas') }}
 ),
 
 tratado as (
     select
-        id_deputado as deputado_id,
-        ano,
-        mes,
-        rtrim(upper(trim(tipo_despesa)), '.') as tipo_despesa,
-        cod_documento,
-        num_documento,
-        coalesce(parcela, 0) as parcela,
-        try_cast(left(data_documento, 10) as date) as data_documento,
+        -- Gasto de lideranca partidaria nao tem deputado: usa o registro -1
+        coalesce(ide_cadastro, -1) as deputado_id,
+        num_ano as ano,
+        num_mes as mes,
+        rtrim(upper(trim(txt_descricao)), '.') as tipo_despesa,
+        ide_documento as documento_id,
+        txt_numero as num_documento,
+        coalesce(num_parcela, 0) as parcela,
+        try_cast(left(dat_emissao, 10) as date) as data_documento,
+        tx_nome_parlamentar,
         fornecedor_nome,
         case
             when length(documento) = 14 then 'PJ'
@@ -24,12 +26,17 @@ tratado as (
         end as fornecedor_tipo,
         -- CPF nao segue adiante, nem em forma de hash
         case when length(documento) = 14 then documento end as fornecedor_cnpj,
-        valor_documento,
-        coalesce(valor_glosa, 0) as valor_glosa,
-        -- A API devolve valor_liquido com o sinal trocado na maioria das notas,
-        -- por isso o valor e recalculado
-        valor_documento - coalesce(valor_glosa, 0) as valor_liquido,
-        valor_liquido as valor_liquido_api,
+        vlr_documento as valor_documento,
+        coalesce(vlr_glosa, 0) as valor_glosa,
+        -- Nos reembolsos, a origem traz o liquido com o sinal trocado; nas passagens,
+        -- com o sinal certo. Por isso o sinal vem do documento.
+        -- O liquido nao e recalculado: um documento pode ser dividido em varias linhas,
+        -- cada uma com o valor cheio do documento e so a sua parte no liquido.
+        case
+            when vlr_documento < 0 then -abs(vlr_liquido)
+            else abs(vlr_liquido)
+        end as valor_liquido,
+        vlr_liquido as valor_liquido_origem,
         url_documento,
         extraido_em,
         _dlt_id
@@ -42,9 +49,11 @@ com_chave as (
         md5(coalesce(fornecedor_cnpj, fornecedor_tipo || '|' || coalesce(fornecedor_nome, ''))) as fornecedor_id,
         -- Sem chave na origem: atributos da nota mais um contador para notas identicas
         cast(deputado_id as varchar) || '|' || cast(ano as varchar) || '|' || cast(mes as varchar)
-            || '|' || coalesce(cod_documento, '') || '|' || coalesce(num_documento, '')
+            || '|' || coalesce(documento_id, '') || '|' || coalesce(num_documento, '')
             || '|' || cast(parcela as varchar) || '|' || coalesce(tipo_despesa, '')
-            || '|' || coalesce(fornecedor_nome, '') || '|' || cast(valor_documento as varchar) as chave_nota
+            || '|' || coalesce(tx_nome_parlamentar, '')
+            || '|' || coalesce(fornecedor_nome, '') || '|' || cast(valor_documento as varchar)
+            || '|' || cast(valor_liquido as varchar) as chave_nota
     from tratado
 )
 
@@ -63,7 +72,7 @@ select
     valor_documento,
     valor_glosa,
     valor_liquido,
-    valor_liquido_api,
+    valor_liquido_origem,
     url_documento,
     extraido_em
 from com_chave

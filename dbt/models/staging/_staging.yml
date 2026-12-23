@@ -30,3 +30,5 @@ models:
                 quote: false
       - name: valor_documento
         data_tests: [not_null]
+      - name: valor_liquido
+        data_tests: [not_null]

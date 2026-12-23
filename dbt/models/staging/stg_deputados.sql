@@ -13,14 +13,38 @@ with ordenados as (
                 posicao desc
         ) as ordem
     from {{ source('camara', 'deputados') }}
+),
+
+da_api as (
+    select
+        id as deputado_id,
+        trim(nome) as nome,
+        upper(trim(sigla_partido)) as partido_sigla,
+        upper(trim(sigla_uf)) as uf,
+        id_legislatura as legislatura,
+        extraido_em
+    from ordenados
+    where ordem = 1
+),
+
+-- Quem tem despesa mas nao aparece nas listas da API entra com os dados do arquivo
+so_no_arquivo as (
+    select
+        ide_cadastro as deputado_id,
+        max(trim(tx_nome_parlamentar)) as nome,
+        max(upper(trim(sg_partido))) as partido_sigla,
+        max(upper(trim(sg_uf))) as uf,
+        max(cod_legislatura) as legislatura,
+        max(extraido_em) as extraido_em
+    from {{ source('camara', 'despesas') }}
+    where ide_cadastro is not null
+        and ide_cadastro not in (select deputado_id from da_api)
+    group by ide_cadastro
 )
 
-select
-    id as deputado_id,
-    trim(nome) as nome,
-    upper(trim(sigla_partido)) as partido_sigla,
-    upper(trim(sigla_uf)) as uf,
-    id_legislatura as legislatura,
-    extraido_em
-from ordenados
-where ordem = 1
+select * from da_api
+union all
+select * from so_no_arquivo
+union all
+-- Gastos das liderancas partidarias, que nao pertencem a um deputado
+select -1, 'LIDERANCAS PARTIDARIAS', null, 'NI', null, null
