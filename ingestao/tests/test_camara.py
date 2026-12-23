@@ -20,7 +20,7 @@ def pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(camara, "API", endereco)
     monkeypatch.setattr(camara, "ARQUIVOS", f"{endereco}/cotas")
     monkeypatch.setattr(camara, "PAUSA_SEGUNDOS", 0)
-    api_falsa.estado.update(corrigido=False, falhas=1, listas_cortadas=0, sem_coluna=False, travar=0)
+    api_falsa.estado.update(corrigido=False, falhas=1, listas_cortadas=0, sem_coluna=False, travar=0, ano_sem_arquivo=None)
     return dlt.pipeline("teste", pipelines_dir=str(tmp_path / "p"),
                         destination=dlt.destinations.duckdb(str(tmp_path / "t.duckdb")), dataset_name="camara")
 
@@ -78,6 +78,20 @@ def test_download_travado_comeca_de_novo(pipeline, monkeypatch, capsys):
     pipeline.run(camara.camara([2026]))
     assert consultar(pipeline, "select count(*) from despesas") == [(NOTAS_POR_ANO,)]
     assert "(tentativa 1)" in capsys.readouterr().out
+
+
+def test_virada_do_ano_sem_o_arquivo_novo(pipeline):
+    ano = date.today().year
+    api_falsa.estado["ano_sem_arquivo"] = ano
+    pipeline.run(camara.camara([ano - 1, ano]))
+    assert consultar(pipeline, "select distinct num_ano from despesas") == [(ano - 1,)]
+
+
+def test_ano_passado_sem_arquivo_interrompe_a_carga(pipeline):
+    ano = date.today().year
+    api_falsa.estado["ano_sem_arquivo"] = ano - 1
+    with pytest.raises(Exception, match="ainda nao existe"):
+        pipeline.run(camara.camara([ano - 1, ano]))
 
 
 def test_tipos_e_dados_pessoais(pipeline):
