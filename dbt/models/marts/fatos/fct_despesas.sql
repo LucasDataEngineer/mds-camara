@@ -1,11 +1,12 @@
 {{ config(
     materialized='incremental',
     incremental_strategy='delete+insert',
-    unique_key=['deputado_id', 'ano']
+    unique_key='ano'
 ) }}
 
--- Grao: uma nota da cota parlamentar.
--- Substitui o ano inteiro de cada deputado recarregado, igual a ingestao.
+-- Grao: um lancamento da cota parlamentar. Um documento pode ter mais de um.
+-- Para somar gastos, use valor_liquido: valor_documento se repete em cada lancamento.
+-- Substitui o ano inteiro a cada carga, igual a ingestao.
 -- Assim, notas corrigidas ou removidas na origem tambem somem daqui.
 select
     d.despesa_id,

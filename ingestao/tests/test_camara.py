@@ -1,5 +1,6 @@
 import sys
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import dlt
@@ -10,11 +11,16 @@ import api_falsa
 import camara
 
 
+NOTAS_POR_ANO = 5 * 151  # 3 deputados da API, 1 fora dela e 1 lideranca
+
+
 @pytest.fixture
 def pipeline(tmp_path, monkeypatch):
-    monkeypatch.setattr(camara, "API", api_falsa.iniciar())
+    endereco = api_falsa.iniciar()
+    monkeypatch.setattr(camara, "API", endereco)
+    monkeypatch.setattr(camara, "ARQUIVOS", f"{endereco}/cotas")
     monkeypatch.setattr(camara, "PAUSA_SEGUNDOS", 0)
-    api_falsa.estado.update(corrigido=False, falhas=1, total_errado=0, pagina_final_vazia=False, sem_total=False)
+    api_falsa.estado.update(corrigido=False, falhas=1, listas_cortadas=0, sem_coluna=False)
     return dlt.pipeline("teste", pipelines_dir=str(tmp_path / "p"),
                         destination=dlt.destinations.duckdb(str(tmp_path / "t.duckdb")), dataset_name="camara")
 
@@ -27,57 +33,64 @@ def consultar(pipeline, sql):
 def test_carga_repetida_nao_duplica(pipeline):
     for _ in range(2):
         pipeline.run(camara.camara([2025, 2026]))
-    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 2 * 151,)]
+    assert consultar(pipeline, "select count(*) from despesas") == [(2 * NOTAS_POR_ANO,)]
 
 
-def test_correcao_na_api_remove_linhas_antigas(pipeline):
+def test_correcao_na_fonte_remove_linhas_antigas(pipeline):
     pipeline.run(camara.camara([2025, 2026]))
     api_falsa.estado["corrigido"] = True
     pipeline.run(camara.camara([2026]))
-    assert consultar(pipeline, "select ano, count(*) from despesas group by ano order by ano") == [
-        (2025, 3 * 151), (2026, 3 * 131)]
+    assert consultar(pipeline, "select num_ano, count(*) from despesas group by 1 order by 1") == [
+        (2025, NOTAS_POR_ANO), (2026, 5 * 131)]
 
 
-def test_raw_guarda_tudo_o_que_a_api_devolveu(pipeline):
+def test_raw_guarda_as_repeticoes_da_api(pipeline):
     for _ in range(2):
         pipeline.run(camara.camara([2026]))
     # A lista da legislatura traz o deputado 1 duas vezes, e a RAW preserva isso
     assert consultar(pipeline, "select lista, count(*) from deputados group by lista order by lista") == [
         ("em_exercicio", 3), ("legislatura", 4)]
-    # ... mas as despesas dele sao buscadas uma vez so
-    assert consultar(pipeline, "select count(*) from despesas where id_deputado = 1") == [(151,)]
 
 
-def test_resposta_incompleta_interrompe_a_carga(pipeline):
-    api_falsa.estado["total_errado"] = 1000
+def test_lista_cortada_e_buscada_de_novo(pipeline, monkeypatch):
+    monkeypatch.setattr(api_falsa, "QTD_DEPUTADOS", 150)
+    monkeypatch.setattr(api_falsa, "QTD_DESPESAS", 5)
+    api_falsa.estado["listas_cortadas"] = 1
+    pipeline.run(camara.camara([2026]))
+    assert consultar(pipeline, "select count(*) from deputados where lista = 'legislatura'") == [(151,)]
+
+
+def test_lista_sempre_vazia_interrompe_a_carga(pipeline):
+    api_falsa.estado["listas_cortadas"] = 1000
     with pytest.raises(Exception, match="a API informou"):
         pipeline.run(camara.camara([2026]))
 
 
-def test_diferenca_passageira_e_corrigida_na_nova_tentativa(pipeline):
-    api_falsa.estado["total_errado"] = 1
+def test_mudanca_no_arquivo_interrompe_a_carga(pipeline):
+    api_falsa.estado["sem_coluna"] = True
+    with pytest.raises(Exception, match="colunas ausentes"):
+        pipeline.run(camara.camara([2026]))
+
+
+def test_tipos_e_dados_pessoais(pipeline):
     pipeline.run(camara.camara([2026]))
-    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 151,)]
+    colunas = dict(consultar(pipeline, """select column_name, data_type from information_schema.columns
+        where table_schema = 'camara' and table_name = 'despesas'"""))
+    assert {colunas[c] for c in ("vlr_documento", "vlr_glosa", "vlr_liquido", "vlr_restituicao")} == {"DECIMAL(14,2)"}
+    assert not {"cpf", "txt_passageiro"} & set(colunas)
 
 
-def test_pagina_final_vazia_com_total_zero(pipeline, monkeypatch):
-    """Caso real: 300 despesas exatas, e a API informou total 0."""
-    monkeypatch.setattr(api_falsa, "QTD_DESPESAS", 299)
-    api_falsa.estado["pagina_final_vazia"] = True
-    pipeline.run(camara.camara([2026]))
-    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 300,)]
+def test_limite_de_deputados(pipeline):
+    pipeline.run(camara.camara([2026], max_deputados=2))
+    assert consultar(pipeline, "select count(distinct ide_cadastro) from despesas") == [(2,)]
 
 
-def test_total_zero_em_todas_as_paginas_nao_interrompe(pipeline):
-    api_falsa.estado["sem_total"] = True
-    pipeline.run(camara.camara([2026]))
-    assert consultar(pipeline, "select count(*) from despesas") == [(3 * 151,)]
-
-
-def test_valores_monetarios_sao_decimais(pipeline):
-    pipeline.run(camara.camara([2026]))
-    assert consultar(pipeline, """select distinct data_type from information_schema.columns
-        where table_schema = 'camara' and table_name = 'despesas' and column_name like 'valor%'""") == [("DECIMAL(14,2)",)]
+def test_formatos_de_numero():
+    assert camara.converter("1234.5", camara.VALOR) == camara.converter("1.234,50", camara.VALOR) == Decimal("1234.5")
+    assert camara.converter("7.0", camara.INTEIRO) == 7
+    assert camara.converter(" ", camara.TEXTO) is None
+    with pytest.raises(ValueError, match="coluna numLote: 'C1AB'"):
+        camara.converter("C1AB", camara.INTEIRO, "numLote")
 
 
 def test_legislaturas_e_anos():

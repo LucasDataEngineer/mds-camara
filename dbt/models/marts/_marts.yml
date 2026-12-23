@@ -9,7 +9,7 @@ version: 2
 #                > dim_fornecedores
 models:
   - name: fct_despesas
-    description: Uma linha por nota da cota parlamentar (CEAP).
+    description: Uma linha por lancamento da cota parlamentar (CEAP). Some valor_liquido, nao valor_documento.
     columns:
       - name: despesa_id
         data_tests: [unique, not_null]
@@ -42,13 +42,13 @@ models:
         data_tests: [not_null]
 
   - name: dim_deputados
-    description: Um registro por deputado, com o partido atual (nao o da epoca da despesa).
+    description: Um registro por deputado, com o partido atual (nao o da epoca da despesa). O -1 reune as liderancas partidarias.
     columns:
       - name: deputado_id
         data_tests: [unique, not_null]
       - name: partido_atual_id
         data_tests:
-          - not_null: {config: {severity: warn}}
+          - not_null: {config: {severity: warn, where: 'deputado_id <> -1'}}
           - relationships:
               arguments: {to: ref('dim_partidos'), field: partido_id}
       - name: uf
