@@ -9,6 +9,7 @@ Uso:
 
 import argparse
 import os
+import time
 from datetime import date, datetime, timezone
 from functools import cache
 from pathlib import Path
@@ -18,6 +19,8 @@ from dlt.sources.helpers import requests
 
 API = os.getenv("CAMARA_API", "https://dadosabertos.camara.leg.br/api/v2")
 ITENS_POR_PAGINA = 100  # maximo aceito pela API
+TENTATIVAS = 3  # quando a quantidade de itens nao bate com o total
+PAUSA_SEGUNDOS = 10
 
 TEXTO = {"data_type": "text"}
 INTEIRO = {"data_type": "bigint"}
@@ -68,23 +71,35 @@ def anos_padrao(hoje: date) -> list[int]:
     return [hoje.year - 1, hoje.year] if hoje.month <= 4 else [hoje.year]
 
 
-def buscar_tudo(caminho: str, **parametros) -> list[dict]:
-    """Percorre todas as paginas e confere o total informado pela API."""
-    url = f"{API}/{caminho}"
-    parametros["itens"] = ITENS_POR_PAGINA
-    linhas, total = [], None
+def ler_paginas(caminho: str, parametros: dict) -> tuple[list[dict], int]:
+    """Le todas as paginas. Devolve as linhas e o maior total que a API informou."""
+    url, linhas, total = f"{API}/{caminho}", [], 0
     while url:
         # O requests do dlt ja repete em erro 429, 5xx e timeout
         resposta = requests.get(url, params=parametros, headers={"Accept": "application/json"}, timeout=60)
         resposta.raise_for_status()
         corpo = resposta.json()
         linhas.extend(corpo["dados"])
-        total = resposta.headers.get("X-Total-Count", total)
+        # Nem toda pagina informa o total certo: ha respostas com 0 mesmo havendo itens
+        total = max(total, int(resposta.headers.get("X-Total-Count") or 0))
         url = next((x["href"] for x in corpo.get("links", []) if x["rel"] == "next"), None)
         parametros = None  # o link "next" ja traz os parametros
-    if total is not None and int(total) != len(linhas):
-        raise RuntimeError(f"{caminho}: a API informou {total} itens, mas vieram {len(linhas)}")
-    return linhas
+    return linhas, total
+
+
+def buscar_tudo(caminho: str, **parametros) -> list[dict]:
+    """Busca a lista completa e confere com o total informado. Se nao bater, tenta de novo."""
+    for tentativa in range(1, TENTATIVAS + 1):
+        linhas, total = ler_paginas(caminho, {**parametros, "itens": ITENS_POR_PAGINA})
+        if total == len(linhas):
+            return linhas
+        if total == 0:
+            print(f"AVISO {caminho}: a API nao informou o total; vieram {len(linhas)} itens")
+            return linhas
+        print(f"AVISO {caminho}: a API informou {total} itens, mas vieram {len(linhas)} (tentativa {tentativa})")
+        if tentativa < TENTATIVAS:
+            time.sleep(PAUSA_SEGUNDOS)
+    raise RuntimeError(f"{caminho}: a API informou {total} itens, mas vieram {len(linhas)}")
 
 
 @dlt.source(name="camara", max_table_nesting=0)
