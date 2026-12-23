@@ -95,7 +95,8 @@ Cada peça tem a sua própria permissão, e só para o que precisa.
 | Execução dos containers | Baixar a imagem, ler as chaves do Snowflake e gravar logs |
 | Step Functions | Rodar só as duas tasks do projeto e publicar o alerta |
 | Agendador | Iniciar só este fluxo |
-| GitHub | Publicar imagens e atualizar as tasks e o fluxo, a partir da branch `main` |
+| GitHub, na branch `main` | Publicar imagens e atualizar as tasks e o fluxo |
+| GitHub, em um pull request | Ler só a chave do usuário de teste do Snowflake |
 
 - **Nenhuma senha no código.** As chaves do Snowflake ficam criptografadas no **Parameter Store**. Escolhi ele, e não o Secrets Manager, porque atende a este caso sem custo por segredo.
 - **Nenhuma chave da AWS no GitHub.** O deploy usa **OIDC**: o GitHub prova quem é e recebe uma credencial temporária, válida só para este repositório.
@@ -122,14 +123,19 @@ Nenhuma mudança vai direto para produção:
 
 ```mermaid
 flowchart LR
-    PR[Pull request] --> CI[Testes no<br/>GitHub Actions]
-    CI --> M[Merge na main]
+    PR[Pull request] --> CI[Testes rápidos<br/>com DuckDB]
+    CI --> DEV[dbt no Snowflake<br/>banco DEV]
+    DEV --> M[Merge na main]
     M --> IMG[Imagem nova<br/>no ECR]
     IMG --> REV[Revisão nova<br/>da task no ECS]
     REV --> RUN[Próxima carga<br/>usa a versão nova]
 ```
 
-No pull request, o pipeline inteiro roda com uma cópia falsa da Câmara e um banco local (DuckDB), sem gastar Snowflake. Se algo passar batido, as versões anteriores continuam no ECS e dá para voltar.
+1. **DuckDB primeiro.** O pipeline inteiro roda com uma cópia falsa da Câmara, sem gastar Snowflake. Pega os erros de lógica.
+2. **Snowflake DEV depois.** O dbt monta todas as tabelas no banco `DEV`, lendo a `RAW` de verdade. Pega o que só aparece no Snowflake, como diferença de tipo ou de permissão.
+3. **Só então vem o merge**, que publica em produção.
+
+Cada pull request ganha os seus próprios schemas no `DEV`, como `PR_12_MARTS`, apagados quando ele fecha. O usuário desse teste não tem acesso à `PROD`. Se algo passar batido, as versões anteriores continuam no ECS e dá para voltar.
 
 <img src="docs/imagens/deploy-github-actions.png" width="800" alt="Deploy concluído no GitHub Actions: imagens do dlt e do dbt publicadas e fluxo atualizado em 1 minuto e 31 segundos">
 
@@ -141,11 +147,11 @@ No pull request, o pipeline inteiro roda com uma cópia falsa da Câmara e um ba
 | --- | --- | --- |
 | `RAW` | Dado bruto, como a Câmara publicou | Só o dlt |
 | `PROD` | `STAGING` (limpo) e `MARTS` (pronto para análise) | Só o dbt |
-| `DEV` | Reservado para desenvolvimento | Só o dbt |
+| `DEV` | Testar cada pull request antes da produção | O teste do GitHub |
 
 - **Um usuário para cada ferramenta.** O dlt não enxerga a `PROD`, e o dbt lê a `RAW`, mas não consegue alterá-la. Se uma credencial vazar, o estrago é limitado.
 - **Sem senha.** São usuários de serviço, que entram com par de chaves. A chave privada fica no Parameter Store da AWS, e o container a recebe na hora de rodar.
-- **Um warehouse para cada ferramenta**, no menor tamanho (X-Small). Eles desligam após 60 segundos sem uso, e assim consigo ver quanto cada um gasta.
+- **Um warehouse para cada uso**, no menor tamanho (X-Small). Eles desligam após 60 segundos sem uso, e assim consigo ver quanto cada um gasta.
 - **Limite de gasto.** Um resource monitor suspende os warehouses se o mês passar de 15 créditos.
 
 ## dbt: do dado bruto à análise
@@ -177,7 +183,7 @@ Três tabelas de resumo já trazem as contas prontas: gasto por mês e região, 
 
 ### Como o dbt vai para produção
 
-O projeto dbt vira uma imagem Docker, como qualquer aplicação. Depois do merge, o GitHub Actions publica a imagem, e a próxima carga executa `dbt build --target prod` no Fargate. O destino muda conforme o ambiente: DuckDB nos testes e Snowflake em produção, com o mesmo SQL.
+O projeto dbt vira uma imagem Docker, como qualquer aplicação. Depois do merge, o GitHub Actions publica a imagem, e a próxima carga executa `dbt build --target prod` no Fargate. O SQL é o mesmo em todo lugar, e muda só o destino: DuckDB, Snowflake `DEV` ou Snowflake `PROD`.
 
 ### Testes
 
@@ -254,7 +260,7 @@ Uma hipótese é a distância até Brasília, que encarece as passagens. Ela ain
 ## O que eu faria em seguida
 
 - **Terraform.** Criei os recursos pelo console para entender cada um. O próximo passo é descrevê-los em código.
-- **Um ambiente de homologação na AWS.** Hoje os testes rodam no GitHub, e a AWS tem só produção.
+- **Um ambiente de homologação na AWS.** O dbt já é testado no Snowflake antes do merge, mas os containers e o fluxo só rodam em produção.
 - **Histórico de partidos.** Um snapshot do dbt mostraria o partido do deputado na época de cada gasto.
 
 ## Rodar no seu computador
