@@ -1,0 +1,45 @@
+name: Limpar DEV
+
+# Quando o PR fecha, com ou sem merge, apaga os schemas de teste dele no Snowflake
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: snowflake-pr-${{ github.event.number }}
+
+jobs:
+  limpar:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.base_ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: dbt/requirements.txt
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_CI_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Apagar os schemas do PR
+        working-directory: dbt
+        env:
+          DBT_PROFILES_DIR: .
+          DBT_SCHEMA: PR_${{ github.event.number }}
+          SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+          SNOWFLAKE_USER: SVC_CI
+          SNOWFLAKE_ROLE: TRANSFORMER_CI
+          SNOWFLAKE_WAREHOUSE: WH_CI
+        run: |
+          pip install -q -r requirements.txt
+          SNOWFLAKE_PRIVATE_KEY=$(aws ssm get-parameter --name /mds/snowflake/ci_private_key --with-decryption --query Parameter.Value --output text)
+          echo "::add-mask::$SNOWFLAKE_PRIVATE_KEY"
+          export SNOWFLAKE_PRIVATE_KEY
+          dbt run-operation apagar_schemas_do_pr --target dev
