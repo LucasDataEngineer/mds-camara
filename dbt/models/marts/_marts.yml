@@ -1,5 +1,9 @@
 version: 2
 
+# Contrato: se o SQL devolver uma coluna a mais, a menos ou de outro tipo, o dbt para
+# antes de trocar a tabela. No Snowflake, a unica restricao que o banco obriga e not_null;
+# chaves unicas e ligacoes entre tabelas continuam garantidas pelos data tests.
+
 # Modelo snowflake (floco de neve):
 #   fct_despesas > dim_deputados > dim_partidos
 #                                > dim_ufs > dim_regioes
@@ -12,78 +16,154 @@ models:
     description: Uma linha por lancamento da cota parlamentar (CEAP). Some valor_liquido, nao valor_documento.
     columns:
       - name: despesa_id
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
       - name: deputado_id
+        data_type: bigint
+        constraints: [{type: not_null}]
         data_tests:
           - not_null
           - relationships:
               arguments: {to: ref('dim_deputados'), field: deputado_id}
       - name: fornecedor_id
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests:
           - not_null
           - relationships:
               arguments: {to: ref('dim_fornecedores'), field: fornecedor_id}
       - name: tipo_despesa_id
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests:
           - not_null
           - relationships:
               arguments: {to: ref('dim_tipos_despesa'), field: tipo_despesa_id}
       - name: mes_id
+        data_type: bigint
+        constraints: [{type: not_null}]
         data_tests:
           - not_null
           - relationships:
               arguments: {to: ref('dim_meses'), field: mes_id}
       - name: data_documento_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests:
           - not_null
           - relationships:
               arguments: {to: ref('dim_datas'), field: data_id}
+      - name: ano
+        data_type: bigint
+        constraints: [{type: not_null}]
+      - name: num_documento
+        data_type: varchar
+      - name: valor_documento
+        data_type: decimal(14, 2)
+        constraints: [{type: not_null}]
+      - name: valor_glosa
+        data_type: decimal(14, 2)
+        constraints: [{type: not_null}]
       - name: valor_liquido
+        data_type: decimal(14, 2)
+        constraints: [{type: not_null}]
         data_tests: [not_null]
+      - name: url_documento
+        data_type: varchar
+      - name: extraido_em
+        data_type: "{{ 'timestamp_ltz' if target.type == 'snowflake' else 'timestamptz' }}"
+        constraints: [{type: not_null}]
 
   - name: dim_deputados
     description: Um registro por deputado, com o partido atual (nao o da epoca da despesa). O -1 reune as liderancas partidarias.
     columns:
       - name: deputado_id
+        data_type: bigint
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: nome
+        data_type: varchar
+        constraints: [{type: not_null}]
       - name: partido_atual_id
+        data_type: bigint
         data_tests:
           - not_null: {config: {severity: warn, where: 'deputado_id <> -1'}}
           - relationships:
               arguments: {to: ref('dim_partidos'), field: partido_id}
       - name: uf
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests:
           - relationships:
               arguments: {to: ref('dim_ufs'), field: uf}
+      - name: ultima_legislatura
+        data_type: bigint
+
   - name: dim_partidos
     columns:
       - name: partido_id
+        data_type: bigint
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
       - name: sigla
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: nome
+        data_type: varchar
+
   - name: dim_ufs
     columns:
       - name: uf
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
       - name: regiao_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests:
           - relationships:
               arguments: {to: ref('dim_regioes'), field: regiao_id}
+
   - name: dim_regioes
     columns:
       - name: regiao_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: nome
+        data_type: varchar
+        constraints: [{type: not_null}]
+
   - name: dim_fornecedores
     description: Um registro por fornecedor. O CPF de pessoas fisicas nao e exposto.
     columns:
       - name: fornecedor_id
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: nome
+        data_type: varchar
+      - name: tipo
+        data_type: varchar
+        constraints: [{type: not_null}]
+      - name: cnpj
+        data_type: varchar
+
   - name: dim_tipos_despesa
     description: Tipo informado pela Camara, ligado a uma categoria definida neste projeto.
     columns:
       - name: tipo_despesa_id
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: nome
+        data_type: varchar
+        constraints: [{type: not_null}]
       - name: categoria_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests:
           - relationships:
               arguments: {to: ref('dim_categorias_despesa'), field: categoria_id}
@@ -91,36 +171,139 @@ models:
           - accepted_values:
               arguments: {values: [1, 2, 3, 4, 5], quote: false}
               config: {severity: warn}
+
   - name: dim_categorias_despesa
     columns:
       - name: categoria_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: nome
+        data_type: varchar
+        constraints: [{type: not_null}]
+
   - name: dim_datas
     description: Calendario diario. O registro -1 representa data ausente ou fora do calendario.
     columns:
       - name: data_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
       - name: mes_id
+        data_type: integer
         data_tests:
           - relationships:
               arguments: {to: ref('dim_meses'), field: mes_id}
+      - name: data
+        data_type: date
+      - name: dia
+        data_type: integer
+      - name: dia_semana
+        data_type: integer
+      - name: fim_de_semana
+        data_type: boolean
+
   - name: dim_meses
     description: Mes de competencia, com trimestre, semestre e ano.
     columns:
       - name: mes_id
+        data_type: integer
+        constraints: [{type: not_null}]
         data_tests: [unique, not_null]
+      - name: ano
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: semestre
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: trimestre
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: mes
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: ano_eleicao_geral
+        data_type: boolean
+        constraints: [{type: not_null}]
 
   - name: agg_gastos_mensais
     description: Gasto por mes, regiao, UF e categoria de despesa.
+    columns:
+      - name: mes_id
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: ano
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: mes
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: regiao
+        data_type: varchar
+        constraints: [{type: not_null}]
+      - name: uf
+        data_type: varchar
+        constraints: [{type: not_null}]
+      - name: categoria
+        data_type: varchar
+        constraints: [{type: not_null}]
+      - name: qtd_notas
+        data_type: bigint
+        constraints: [{type: not_null}]
+      - name: qtd_deputados
+        data_type: bigint
+        constraints: [{type: not_null}]
+      - name: valor_liquido
+        data_type: decimal(38, 2)
+        constraints: [{type: not_null}]
+
   - name: agg_concentracao_fornecedores
     description: Peso de cada fornecedor no gasto anual do deputado (participacao de 0 a 1).
     columns:
+      - name: deputado_id
+        data_type: bigint
+        constraints: [{type: not_null}]
+      - name: ano
+        data_type: bigint
+        constraints: [{type: not_null}]
+      - name: fornecedor_id
+        data_type: varchar
+        constraints: [{type: not_null}]
+      - name: qtd_notas
+        data_type: bigint
+        constraints: [{type: not_null}]
+      - name: valor_liquido
+        data_type: decimal(38, 2)
+        constraints: [{type: not_null}]
       - name: participacao
+        data_type: decimal(18, 8)
+        constraints: [{type: not_null}]
         data_tests: [not_null]
+      - name: posicao
+        data_type: bigint
+        constraints: [{type: not_null}]
+
   - name: agg_variacao_mensal
     description: Gasto mensal por UF e variacao sobre o mes anterior. dados_parciais marca meses ainda abertos.
     columns:
       - name: uf
+        data_type: varchar
+        constraints: [{type: not_null}]
         data_tests: [not_null]
+      - name: ano
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: mes
+        data_type: integer
+        constraints: [{type: not_null}]
+      - name: valor_liquido
+        data_type: decimal(38, 2)
+        constraints: [{type: not_null}]
+      - name: valor_mes_anterior
+        data_type: decimal(38, 2)
+      - name: variacao
+        data_type: decimal(18, 6)
       - name: dados_parciais
+        data_type: boolean
+        constraints: [{type: not_null}]
         data_tests: [not_null]

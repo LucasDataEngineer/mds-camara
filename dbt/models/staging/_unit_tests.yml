@@ -1,0 +1,81 @@
+version: 2
+
+# Testam a logica do SQL com dados inventados, antes de tocar nos dados reais.
+# Rodam no CI e no seu computador. Em producao ficam de fora (ver Dockerfile).
+unit_tests:
+  - name: valor_liquido_segue_o_sinal_do_documento
+    description: Nos reembolsos a origem inverte o sinal do liquido; nas passagens, nao.
+    model: stg_despesas
+    given:
+      - input: source('camara', 'despesas')
+        rows:
+          - {_dlt_id: a, num_ano: 2026, num_mes: 1, txt_numero: reembolso, vlr_documento: 100.00, vlr_glosa: 10.00, vlr_liquido: -90.00}
+          - {_dlt_id: b, num_ano: 2026, num_mes: 1, txt_numero: passagem, vlr_documento: 300.00, vlr_glosa: 0.00, vlr_liquido: 300.00}
+          - {_dlt_id: c, num_ano: 2026, num_mes: 1, txt_numero: bilhete devolvido, vlr_documento: -50.25, vlr_glosa: 0.00, vlr_liquido: -50.25}
+          - {_dlt_id: d, num_ano: 2026, num_mes: 1, txt_numero: franquia, vlr_documento: 80.00, vlr_glosa: null, vlr_liquido: 0.00}
+    expect:
+      rows:
+        - {num_documento: reembolso, valor_glosa: 10.00, valor_liquido: 90.00}
+        - {num_documento: passagem, valor_glosa: 0.00, valor_liquido: 300.00}
+        - {num_documento: bilhete devolvido, valor_glosa: 0.00, valor_liquido: -50.25}
+        - {num_documento: franquia, valor_glosa: 0.00, valor_liquido: 0.00}
+
+  - name: documento_dividido_nao_conta_em_dobro
+    description: Caso real. Cada linha repete o valor cheio do documento, mas so uma parte foi paga.
+    model: stg_despesas
+    given:
+      - input: source('camara', 'despesas')
+        rows:
+          - {_dlt_id: a, num_ano: 2026, num_mes: 1, ide_documento: '1', vlr_documento: 295.50, vlr_glosa: 0.00, vlr_liquido: -283.50}
+          - {_dlt_id: b, num_ano: 2026, num_mes: 1, ide_documento: '1', vlr_documento: 295.50, vlr_glosa: 0.00, vlr_liquido: -12.00}
+    expect:
+      rows:
+        - {valor_documento: 295.50, valor_liquido: 283.50}
+        - {valor_documento: 295.50, valor_liquido: 12.00}
+
+  - name: gasto_de_lideranca_usa_o_registro_menos_um
+    model: stg_despesas
+    given:
+      - input: source('camara', 'despesas')
+        rows:
+          - {_dlt_id: a, num_ano: 2026, num_mes: 1, ide_cadastro: 123, txt_numero: deputado, vlr_documento: 10.00, vlr_liquido: -10.00}
+          - {_dlt_id: b, num_ano: 2026, num_mes: 1, ide_cadastro: null, txt_numero: lideranca, vlr_documento: 10.00, vlr_liquido: -10.00}
+    expect:
+      rows:
+        - {num_documento: deputado, deputado_id: 123}
+        - {num_documento: lideranca, deputado_id: -1}
+
+  - name: cpf_nao_sai_da_camada_bruta
+    description: Privacidade. So o CNPJ segue adiante, sem pontuacao.
+    model: stg_despesas
+    given:
+      - input: source('camara', 'despesas')
+        rows:
+          - {_dlt_id: a, num_ano: 2026, num_mes: 1, txt_fornecedor: empresa, txt_cnpjcpf: '025.581.570/0016-2', vlr_documento: 1.00, vlr_liquido: -1.00}
+          - {_dlt_id: b, num_ano: 2026, num_mes: 1, txt_fornecedor: pessoa, txt_cnpjcpf: '123.456.789/01  -', vlr_documento: 1.00, vlr_liquido: -1.00}
+          - {_dlt_id: c, num_ano: 2026, num_mes: 1, txt_fornecedor: sem documento, txt_cnpjcpf: null, vlr_documento: 1.00, vlr_liquido: -1.00}
+    expect:
+      rows:
+        - {fornecedor_nome: EMPRESA, fornecedor_tipo: PJ, fornecedor_cnpj: '02558157000162'}
+        - {fornecedor_nome: PESSOA, fornecedor_tipo: PF, fornecedor_cnpj: null}
+        - {fornecedor_nome: SEM DOCUMENTO, fornecedor_tipo: NAO_INFORMADO, fornecedor_cnpj: null}
+
+  - name: deputado_fica_com_o_partido_mais_recente
+    description: A API repete quem trocou de partido. Vale a lista de quem esta em exercicio.
+    model: stg_deputados
+    given:
+      - input: source('camara', 'deputados')
+        rows:
+          - {id: 1, nome: Ana, sigla_partido: AAA, sigla_uf: CE, lista: legislatura, legislatura_consulta: 57, posicao: 0, extraido_em: '2026-12-23 08:00:00'}
+          - {id: 1, nome: Ana, sigla_partido: BBB, sigla_uf: CE, lista: em_exercicio, legislatura_consulta: 57, posicao: 0, extraido_em: '2026-12-23 08:00:00'}
+          - {id: 1, nome: Ana, sigla_partido: CCC, sigla_uf: CE, lista: em_exercicio, legislatura_consulta: 57, posicao: 0, extraido_em: '2026-12-22 08:00:00'}
+      - input: source('camara', 'despesas')
+        rows:
+          - {ide_cadastro: 1, tx_nome_parlamentar: ANA, sg_partido: AAA, sg_uf: CE}
+          - {ide_cadastro: 9, tx_nome_parlamentar: BIA, sg_partido: DDD, sg_uf: SP}
+          - {ide_cadastro: null, tx_nome_parlamentar: LIDERANCA DO AAA, sg_partido: null, sg_uf: NA}
+    expect:
+      rows:
+        - {deputado_id: 1, nome: Ana, partido_sigla: BBB, uf: CE}
+        - {deputado_id: 9, nome: BIA, partido_sigla: DDD, uf: SP}
+        - {deputado_id: -1, nome: LIDERANCAS PARTIDARIAS, partido_sigla: null, uf: NI}

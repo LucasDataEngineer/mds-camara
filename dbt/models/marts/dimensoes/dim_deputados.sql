@@ -1,3 +1,5 @@
+-- Espera a conferencia de volume (teste volume_da_carga_nao_cai)
+-- depends_on: {{ ref('ctl_cargas') }}
 -- Partido e UF ficam em dimensoes proprias. O partido e o atual, nao o da epoca do gasto.
 select
     d.deputado_id,

@@ -18,7 +18,7 @@ select
     fornecedor_id,
     qtd_notas,
     valor_liquido,
-    valor_liquido / sum(valor_liquido) over (partition by deputado_id, ano) as participacao,
+    cast(valor_liquido / sum(valor_liquido) over (partition by deputado_id, ano) as decimal(18, 8)) as participacao,
     row_number() over (
         partition by deputado_id, ano
         order by valor_liquido desc, fornecedor_id

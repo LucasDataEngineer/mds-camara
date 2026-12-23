@@ -1,3 +1,5 @@
+-- Espera a conferencia de volume (teste volume_da_carga_nao_cai)
+-- depends_on: {{ ref('ctl_cargas') }}
 select
     fornecedor_id,
     max(fornecedor_nome) as nome,

@@ -48,6 +48,17 @@ As tres camadas sao tabelas. A camada de negocio so e atualizada se os testes de
 
 Os agregados `agg_` ja trazem as juncoes prontas para consulta.
 
+## Testes
+
+| Tipo | O que pega | Onde roda |
+| --- | --- | --- |
+| Unit test (dbt) | Erro na logica do SQL, com dados inventados | CI |
+| Contrato | Coluna a mais, a menos ou de outro tipo na camada de negocio | CI e carga diaria |
+| Data test | Nulo, repetido ou sem ligacao entre tabelas | CI e carga diaria |
+| Regra de negocio | Total que nao fecha, volume que cai, mes no futuro | CI e carga diaria |
+
+Se o volume de um ano cair mais de 5% em relacao a maior carga dos 7 dias anteriores, a camada de negocio nao e atualizada e o alerta por e-mail e enviado.
+
 ## Decisoes de arquitetura
 
 - **Step Functions, e nao Airflow:** sao duas tarefas em sequencia. O Airflow exigiria uma maquina ligada e mantida so para isso. Com muitos DAGs, dependencias entre eles ou backfills frequentes, a escolha mudaria.
