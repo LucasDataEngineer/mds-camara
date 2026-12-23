@@ -1,3 +1,5 @@
+-- Espera a conferencia de volume (teste volume_da_carga_nao_cai)
+-- depends_on: {{ ref('ctl_cargas') }}
 -- As categorias sao uma regra deste projeto, nao da Camara.
 -- O _ no lugar das letras acentuadas aceita o texto com ou sem acento.
 with tipos as (

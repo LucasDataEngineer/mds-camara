@@ -1,0 +1,90 @@
+version: 2
+
+unit_tests:
+  - name: tipo_de_despesa_recebe_a_categoria_certa
+    description: Aceita o texto com ou sem acento. Tipo novo cai em 99, que gera um aviso.
+    model: dim_tipos_despesa
+    given:
+      - input: ref('ctl_cargas')  # so ordem de execucao, nao usa os dados
+        rows: []
+      - input: ref('stg_despesas')
+        rows:
+          - {tipo_despesa: PASSAGEM AÉREA - SIGEPA}
+          - {tipo_despesa: PASSAGEM AÉREA - SIGEPA}
+          - {tipo_despesa: 'SERVIÇO DE TÁXI, PEDÁGIO E ESTACIONAMENTO'}
+          - {tipo_despesa: 'SERVICO DE TAXI, PEDAGIO E ESTACIONAMENTO'}
+          - {tipo_despesa: COMPLEMENTAÇÃO DO AUXÍLIO-MORADIA}
+          - {tipo_despesa: TELEFONIA}
+          - {tipo_despesa: TIPO QUE NAO EXISTE}
+          - {tipo_despesa: null}
+    expect:
+      rows:
+        - {nome: PASSAGEM AÉREA - SIGEPA, categoria_id: 1}
+        - {nome: 'SERVIÇO DE TÁXI, PEDÁGIO E ESTACIONAMENTO', categoria_id: 1}
+        - {nome: 'SERVICO DE TAXI, PEDAGIO E ESTACIONAMENTO', categoria_id: 1}
+        - {nome: COMPLEMENTAÇÃO DO AUXÍLIO-MORADIA, categoria_id: 2}
+        - {nome: TELEFONIA, categoria_id: 4}
+        - {nome: TIPO QUE NAO EXISTE, categoria_id: 99}
+
+  - name: carga_incremental_so_le_o_que_e_novo
+    description: Sem carga nova na origem, a fato nao reprocessa as linhas antigas.
+    model: fct_despesas
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      - input: ref('stg_despesas')
+        rows:
+          - {despesa_id: antiga, ano: 2025, mes: 12, data_documento: '2025-12-01', extraido_em: '2026-01-01 08:00:00'}
+          - {despesa_id: nova, ano: 2026, mes: 1, data_documento: '2026-01-15', extraido_em: '2026-01-02 08:00:00'}
+          - {despesa_id: nova sem data, ano: 2026, mes: 1, data_documento: null, extraido_em: '2026-01-02 08:00:00'}
+      - input: ref('dim_datas')
+        rows:
+          - {data_id: 20260115, data: '2026-01-15'}
+          - {data_id: -1, data: null}
+      - input: ref('ctl_cargas')  # a fato so espera por ela, nao usa os dados
+        rows: []
+      - input: this
+        format: sql  # em SQL, o teste nao depende de a tabela ja existir
+        rows: select cast('2026-01-01 08:00:00' as timestamptz) as extraido_em
+    expect:
+      rows:
+        - {despesa_id: nova, mes_id: 202601, data_documento_id: 20260115}
+        - {despesa_id: nova sem data, mes_id: 202601, data_documento_id: -1}
+
+  - name: participacao_ignora_fornecedor_so_com_estorno
+    model: agg_concentracao_fornecedores
+    given:
+      - input: ref('fct_despesas')
+        rows:
+          - {deputado_id: 1, ano: 2026, fornecedor_id: a, valor_liquido: 50.00}
+          - {deputado_id: 1, ano: 2026, fornecedor_id: a, valor_liquido: 25.00}
+          - {deputado_id: 1, ano: 2026, fornecedor_id: b, valor_liquido: 25.00}
+          - {deputado_id: 1, ano: 2026, fornecedor_id: c, valor_liquido: -10.00}
+    expect:
+      rows:
+        - {fornecedor_id: a, qtd_notas: 2, valor_liquido: 75.00, participacao: 0.75, posicao: 1}
+        - {fornecedor_id: b, qtd_notas: 1, valor_liquido: 25.00, participacao: 0.25, posicao: 2}
+
+  - name: variacao_compara_com_o_mes_anterior_do_calendario
+    description: Janeiro compara com dezembro do ano anterior. Mes sem anterior fica nulo.
+    model: agg_variacao_mensal
+    given:
+      - input: ref('fct_despesas')
+        rows:
+          - {deputado_id: 1, mes_id: 202512, valor_liquido: 100.00}
+          - {deputado_id: 1, mes_id: 202601, valor_liquido: 150.00}
+          - {deputado_id: 1, mes_id: 202603, valor_liquido: 80.00}
+      - input: ref('dim_deputados')
+        rows:
+          - {deputado_id: 1, uf: CE}
+      - input: ref('dim_meses')
+        rows:
+          - {mes_id: 202512, ano: 2025, mes: 12}
+          - {mes_id: 202601, ano: 2026, mes: 1}
+          - {mes_id: 202603, ano: 2026, mes: 3}
+    expect:
+      rows:
+        - {uf: CE, ano: 2025, mes: 12, valor_mes_anterior: null, variacao: null}
+        - {uf: CE, ano: 2026, mes: 1, valor_mes_anterior: 100.00, variacao: 0.5}
+        - {uf: CE, ano: 2026, mes: 3, valor_mes_anterior: null, variacao: null}

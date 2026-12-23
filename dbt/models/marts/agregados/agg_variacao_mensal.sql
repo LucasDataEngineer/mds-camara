@@ -19,10 +19,10 @@ select
     atual.mes,
     atual.valor_liquido,
     anterior.valor_liquido as valor_mes_anterior,
-    case
+    cast(case
         when anterior.valor_liquido > 0
             then (atual.valor_liquido - anterior.valor_liquido) / anterior.valor_liquido
-    end as variacao,
+    end as decimal(18, 6)) as variacao,
     -- Meses recentes ainda recebem notas: a queda neles pode ser so atraso
     atual.mes_sequencial
         > extract(year from current_date) * 12 + extract(month from current_date)

@@ -7,7 +7,7 @@ calendario as (
     select
         cast(date_day as date) as data,
         -- 2001-01-01 foi uma segunda-feira: 1 = segunda, 7 = domingo
-        mod({{ dbt.datediff("cast('2001-01-01' as date)", "date_day", "day") }}, 7) + 1 as dia_semana
+        cast(mod({{ dbt.datediff("cast('2001-01-01' as date)", "date_day", "day") }}, 7) + 1 as integer) as dia_semana
     from dias
 )
 

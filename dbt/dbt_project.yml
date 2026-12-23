@@ -8,6 +8,8 @@ vars:
   raw_schema: CAMARA
   # Premissa do projeto: notas dos ultimos meses ainda podem chegar
   meses_para_consolidar: 3
+  # Queda de linhas que bloqueia a carga (0.05 = 5%)
+  queda_maxima_volume: 0.05
   calendario_inicio: '2008-01-01'
   calendario_fim: '2036-01-01'  # exclusivo
 
@@ -22,3 +24,6 @@ models:
     marts:
       +materialized: table
       +schema: marts
+      # Camada publica: nomes e tipos das colunas sao um compromisso
+      +contract:
+        enforced: true

@@ -11,6 +11,11 @@ models:
     columns:
       - name: partido_sigla
         data_tests: [unique, not_null]
+  - name: ctl_cargas
+    description: Volume de cada carga, por ano. Usada pelo teste volume_da_carga_nao_cai.
+    columns:
+      - name: ano
+        data_tests: [not_null]
   - name: stg_despesas
     columns:
       - name: despesa_id
