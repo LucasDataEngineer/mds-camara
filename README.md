@@ -245,6 +245,17 @@ Em uma empresa, eu acrescentaria prazo de retenção para a `RAW` e mascaramento
 
 ## Problemas que encontrei no caminho
 
+**As passagens aéreas sumiram da fonte.** Na primeira carga automática, em 24/12, o arquivo da Câmara veio com 24% menos linhas. O teste de volume barrou a carga, o alerta chegou por e-mail e as tabelas de gastos continuaram com os dados completos da véspera. Para achar a causa, comparei os dois dias por tipo de despesa:
+
+| Tipo de despesa | 23/12 | 24/12 |
+| --- | --- | --- |
+| Passagem aérea (SIGEPA) | 44.000 | **0** |
+| Combustíveis e lubrificantes | 66.123 | 66.266 |
+| Manutenção de escritório | 16.896 | 16.917 |
+| Total de lançamentos | 184.525 | 140.015 |
+
+Baixei o arquivo direto do site da Câmara e confirmei: ele foi publicado sem essas passagens. Sem o teste, a análise mostraria uma queda de R$ 42 milhões que nunca aconteceu.
+
 **A API entregava listas cortadas.** Algumas páginas voltavam vazias, sem erro nenhum. Só percebi porque o código comparava o que chegou com o total informado. Passei a usar o arquivo anual oficial para as despesas e deixei a API só para deputados e partidos.
 
 **O valor seria contado em dobro.** Uma nota de R$ 295,50 aparecia em duas linhas, uma de R$ 283,50 e outra de R$ 12,00, e as duas repetiam o valor cheio. A minha primeira regra somaria a nota duas vezes, e nenhum teste reclamava. Descobri analisando o arquivo real, e hoje um unit test protege essa regra.
@@ -275,6 +286,7 @@ Uma hipótese é a distância até Brasília, que encarece as passagens. Ela ain
 
 - **Terraform.** Criei os recursos pelo console para entender cada um. O próximo passo é descrevê-los em código.
 - **Um ambiente de homologação na AWS.** O dbt já é testado no Snowflake antes do merge, mas os containers e o fluxo só rodam em produção.
+- **Um teste por tipo de despesa.** O teste de volume percebe que faltam linhas, mas não diz quais. Um teste por tipo apontaria a causa já no alerta.
 - **Partido na época do gasto.** O snapshot já guarda as trocas de partido. O próximo passo é ligar esse histórico à fato, para somar cada gasto no partido certo, e completar as trocas antigas com o histórico de filiações que a Câmara publica.
 
 ## Rodar no seu computador
